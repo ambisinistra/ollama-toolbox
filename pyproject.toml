@@ -1,0 +1,27 @@
+[project]
+name = "ollama-toolbox"
+version = "0.2.0"
+description = "Icono de bandeja del sistema para encender y apagar modelos de Ollama con un clic"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+authors = [{ name = "artecodigoycafe" }]
+dependencies = [
+    "PyQt6>=6.4",
+]
+
+[project.urls]
+Homepage = "https://github.com/artecodigoycafe/ollama-toolbox"
+
+[project.scripts]
+ollama-toolbox = "ollama_toolbox.app:main"
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["ollama_toolbox*"]
+
+[tool.setuptools.package-data]
+ollama_toolbox = ["icons/*.svg"]
