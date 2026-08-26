@@ -55,8 +55,17 @@ class OllamaClient:
         except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
             return []
 
-    def pull_model(self, model, on_progress=None, timeout=3600):
-        """Descarga un modelo, reportando cada evento de progreso NDJSON vía on_progress(dict)."""
+    def pull_model(self, model, on_progress=None, timeout=3600, should_cancel=None):
+        """Descarga un modelo, reportando cada evento de progreso NDJSON vía on_progress(dict).
+
+        `should_cancel` es un callable sin argumentos que se consulta antes de cada
+        evento; si devuelve True se corta la conexión y se sale. Devuelve True si la
+        descarga terminó completa, False si se canceló.
+
+        Ojo: la cancelación se atiende entre líneas del stream, así que depende de que
+        Ollama siga emitiendo eventos de progreso (lo hace varias veces por segundo
+        mientras baja). Si el servidor deja de responder, manda el `timeout`.
+        """
         req = urllib.request.Request(
             f"{self.host}/api/pull",
             data=json.dumps({"model": model, "stream": True}).encode(),
@@ -65,6 +74,8 @@ class OllamaClient:
         )
         with urllib.request.urlopen(req, timeout=timeout) as r:
             for raw_line in r:
+                if should_cancel and should_cancel():
+                    return False
                 line = raw_line.decode("utf-8", "ignore").strip()
                 if not line:
                     continue
@@ -77,7 +88,8 @@ class OllamaClient:
                 if on_progress:
                     on_progress(evt)
                 if evt.get("status") == "success":
-                    return
+                    return True
+        return False
 
     def delete_model(self, model):
         req = urllib.request.Request(
@@ -89,9 +101,17 @@ class OllamaClient:
         with urllib.request.urlopen(req, timeout=30) as r:
             return r.read()
 
-    def load_model(self, model):
-        """Precarga el modelo en memoria y lo mantiene cargado indefinidamente."""
-        self._post("/api/generate", {"model": model, "prompt": "", "keep_alive": -1}, timeout=180)
+    def load_model(self, model, keep_alive=-1):
+        """Precarga el modelo en memoria.
+
+        `keep_alive` en segundos; -1 lo mantiene cargado indefinidamente (el default
+        histórico de esta app) y 0 lo descarga apenas termina.
+        """
+        self._post(
+            "/api/generate",
+            {"model": model, "prompt": "", "keep_alive": keep_alive},
+            timeout=180,
+        )
 
     def unload_model(self, model):
         """Descarga el modelo de memoria (equivalente a `ollama stop`)."""

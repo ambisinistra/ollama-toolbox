@@ -1,10 +1,13 @@
 # Ollama Toolbox
 
+*[Read in English](README.en.md)*
+
 Icono de bandeja del sistema para encender y apagar modelos de [Ollama](https://ollama.com)
 con un clic — igual que el botón de wifi o el de silenciar el audio. Incluye un panel tipo
 "toolbox" para cambiar de modelo, descargar nuevos y borrar los que ya no usás, sin tocar
 una terminal.
 
+[![tests](https://github.com/tamecsoftware/ollama-toolbox/actions/workflows/tests.yml/badge.svg)](https://github.com/tamecsoftware/ollama-toolbox/actions/workflows/tests.yml)
 ![estado](https://img.shields.io/badge/estado-funcional-brightgreen)
 ![licencia](https://img.shields.io/badge/licencia-MIT-blue)
 
@@ -31,10 +34,13 @@ Al hacer clic izquierdo se abre un panel flotante, siempre al frente, con:
 - **Modelos instalados** — lista con tamaño en disco, un punto de color que indica si
   ese modelo puntual está cargado en memoria (verde = GPU, ámbar = CPU), botón **Usar**
   para elegir cuál controla el icono, **Detener** para descargarlo de memoria sin
-  tocar los demás, y **Eliminar** para borrarlo del disco.
+  tocar los demás, y **Eliminar** para borrarlo del disco. Arriba de la lista se ve
+  cuánta memoria ocupan **todos** los modelos cargados juntos, y cuánto de eso está
+  en GPU.
 - **Descargar modelo** — catálogo curado de modelos populares (para evitar errores de
   tipeo en el nombre), cada uno con su botón **Descargar** y una barra de progreso real
-  mientras baja.
+  mientras baja, con botón **Cancelar** para cortarla a mitad de camino. Cuando la
+  descarga termina te avisa por notificación del sistema, aunque hayas cerrado el panel.
 - **⚙ (arriba a la derecha)** — configuración: host de la API, cómo se gestiona el
   servicio, comando de terminal, intervalo de refresco.
 
@@ -54,7 +60,7 @@ Al hacer clic izquierdo se abre un panel flotante, siempre al frente, con:
 ## Instalación
 
 ```bash
-git clone https://github.com/artecodigoycafe/ollama-toolbox.git
+git clone https://github.com/tamecsoftware/ollama-toolbox.git
 cd ollama-toolbox
 ./install.sh
 ```
@@ -87,7 +93,8 @@ botón ⚙ del panel, o eligiendo "Usar" en un modelo de la lista):
   "service_scope": "user",
   "service_name": "ollama.service",
   "poll_interval_seconds": 4,
-  "terminal_command": "konsole -e"
+  "terminal_command": "konsole -e",
+  "keep_alive_seconds": -1
 }
 ```
 
@@ -101,17 +108,23 @@ botón ⚙ del panel, o eligiendo "Usar" en un modelo de la lista):
     (útil si ya lo tenés corriendo de otra forma, p. ej. `ollama serve` a mano).
 - `terminal_command`: emulador de terminal para "Abrir chat en terminal". Cambialo
   a `"gnome-terminal --"`, `"xterm -e"`, etc. según tu entorno.
+- `keep_alive_seconds`: cuánto mantiene Ollama el modelo en memoria después de
+  encenderlo. `-1` (por defecto) lo deja cargado hasta que lo apagues a mano; un
+  valor positivo lo descarga solo tras esos segundos sin uso, útil para modelos que
+  usás poco y no querés que ocupen VRAM indefinidamente.
 
 ## Cómo funciona
 
 - **Encender**: si hace falta, arranca el servicio de Ollama y hace una llamada a
-  `POST /api/generate` con `keep_alive: -1` y un prompt vacío para precargar el
-  modelo en memoria indefinidamente (sin generar texto real).
+  `POST /api/generate` con un prompt vacío y el `keep_alive` que tengas configurado,
+  para precargar el modelo en memoria sin generar texto real.
 - **Apagar**: corre `ollama stop <modelo>` para descargarlo de memoria/VRAM sin
   matar el servidor (así el próximo encendido es instantáneo si el servidor
   sigue vivo).
 - **Descargar**: `POST /api/pull` en streaming, parseando cada evento NDJSON para
-  actualizar la barra de progreso en tiempo real.
+  actualizar la barra de progreso en tiempo real. Cancelar corta la lectura del
+  stream entre eventos, así que responde apenas llega el siguiente (Ollama emite
+  varios por segundo mientras baja).
 - **Eliminar**: `DELETE /api/delete`.
 - El estado se refresca cada `poll_interval_seconds` segundos consultando
   `GET /api/ps` y `GET /api/tags`.
@@ -123,15 +136,29 @@ y no tiene dependencias fuera de la librería estándar — solo la interfaz usa
 
 ```
 ollama_toolbox/
-├── app.py             # icono de bandeja, menú, estado, polling
-├── panel.py           # panel de control (clic izquierdo)
+├── app.py              # icono de bandeja, menú, estado, polling
+├── panel.py            # panel de control (clic izquierdo)
 ├── ollama_api.py       # cliente HTTP de la API de Ollama + control de systemd
 ├── settings_dialog.py  # diálogo de configuración (⚙)
 ├── catalog.py          # lista curada de modelos para descarga rápida
-├── config.py            # carga/guarda ~/.config/ollama-toolbox/config.json
-├── util.py              # helpers (formato de tamaños)
-└── icons/                # SVG de los 4 estados del icono
+├── config.py           # carga/guarda ~/.config/ollama-toolbox/config.json
+├── util.py             # helpers (formato de tamaños, resumen de memoria)
+└── icons/              # SVG de los 4 estados del icono
 ```
+
+## Tests
+
+```bash
+python3 -m pytest
+```
+
+La suite cubre el cliente HTTP, la configuración y los helpers, con el HTTP
+mockeado: no necesita PyQt6 ni un servidor de Ollama corriendo. El CI la corre en
+Python 3.9 a 3.13 y **sin** PyQt6 instalado a propósito, para verificar que
+`ollama_api.py` sigue sin depender de la interfaz.
+
+La UI no está cubierta: no hay forma razonable de testear un icono de bandeja en
+CI. Ahí dependemos de que reportes lo que ves en tu escritorio.
 
 ## Desinstalar
 
@@ -139,32 +166,25 @@ ollama_toolbox/
 ./uninstall.sh
 ```
 
-## Próximos pasos (pendientes de implementar)
+## Próximos pasos
 
-Ideas para quien quiera contribuir — nada de esto está hecho todavía:
+Ideas para quien quiera contribuir:
 
-- [ ] **Cancelar una descarga en curso.** Hoy `pull_model` no se puede interrumpir
-  una vez iniciada; hay que cerrar la conexión HTTP a mitad de la lectura del stream.
 - [ ] **Buscar en la librería completa de Ollama**, no solo el catálogo curado de
   8 modelos en [`catalog.py`](ollama_toolbox/catalog.py) (requeriría scrapear o cachear
   `ollama.com/library`, ya que no hay una API pública de búsqueda).
 - [ ] **Recordar el "modelo activo" por proyecto/directorio**, para poder tener
   distintos modelos por defecto según en qué estés trabajando.
+- [ ] **`keep_alive` por modelo.** Hoy el valor es global (ver `keep_alive_seconds`);
+  falta poder darle un tiempo distinto a cada modelo desde el panel.
 - [ ] **Paquetes distribuibles**: `.deb`, AppImage, Flatpak. Hoy solo se instala
   por `git clone` + `install.sh`.
 - [ ] **Probar y documentar en GNOME/XFCE/Cinnamon.** Se desarrolló y probó en KDE
   Plasma (Wayland); el protocolo `StatusNotifierItem` es estándar pero cada entorno
-  tiene matices (por ejemplo, GNOME necesita la extensión AppIndicator).
-- [ ] **Traducción al inglés** (y sistema de i18n en general — hoy todos los textos
-  están hardcodeados en español).
-- [ ] **Tests automatizados.** Por ahora la app se probó a mano en un escritorio real;
-  no hay suite de tests ni CI.
-- [ ] **`keep_alive` configurable por modelo** en vez de "para siempre" fijo — útil
-  para descargar modelos poco usados automáticamente tras N minutos.
-- [ ] **Notificación nativa cuando termina una descarga** que se disparó con el panel
-  cerrado (hoy `showMessage` depende de que el sistema soporte notificaciones SNI).
-- [ ] **Indicador de VRAM/RAM total usada** por todos los modelos cargados a la vez,
-  no solo por fila individual.
+  tiene matices (por ejemplo, GNOME necesita la extensión AppIndicator). Podés
+  reportarlo con la plantilla de issue de compatibilidad, aunque todo te funcione.
+- [ ] **Traducción de la interfaz al inglés** (y sistema de i18n en general — hoy
+  todos los textos de la app están hardcodeados en español).
 
 ¿Le sumaste algo de esta lista? Un PR con una sola casilla tachada ya es bienvenido —
 no hace falta resolver todo de una vez.
@@ -173,7 +193,7 @@ no hace falta resolver todo de una vez.
 
 Pull requests bienvenidos, tanto para la lista de arriba como para cualquier otra
 mejora. El proyecto es intencionalmente pequeño y sin dependencias pesadas —
-mantengámoslo así.
+mantengámoslo así. Los detalles están en [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licencia
 

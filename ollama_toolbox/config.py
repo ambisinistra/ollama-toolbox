@@ -16,6 +16,11 @@ DEFAULTS = {
     "service_name": "ollama.service",
     "poll_interval_seconds": 4,
     "terminal_command": "konsole -e",
+    # Cuánto tiempo (en segundos) Ollama mantiene el modelo en memoria después de
+    # cargarlo. -1 = para siempre, hasta que lo apagues a mano (el comportamiento
+    # histórico). Un valor positivo lo descarga solo tras ese tiempo de inactividad,
+    # útil para modelos que usás poco y no querés que ocupen VRAM indefinidamente.
+    "keep_alive_seconds": -1,
     # Si "encender"/"apagar" no terminan en este tiempo (hilo colgado, conexión que
     # nunca cerró, el servicio de Ollama se reinició a mitad de la petición, etc.),
     # se fuerza una verificación real del estado en vez de quedar congelado para siempre.

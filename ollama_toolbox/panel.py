@@ -15,24 +15,39 @@ from PyQt6.QtWidgets import (
 
 from .catalog import CATALOG
 from .config import save_config
-from .util import human_size
+from .util import human_size, memory_summary
 
 
 class PullWorker(QThread):
     progress = pyqtSignal(dict)
-    done = pyqtSignal(bool, str)
+    # (ok, cancelada, mensaje_de_error)
+    done = pyqtSignal(bool, bool, str)
 
     def __init__(self, client, model):
         super().__init__()
         self.client = client
         self.model = model
+        self._cancelled = False
+
+    def cancel(self):
+        """Pide cortar la descarga. Se atiende en el próximo evento del stream."""
+        self._cancelled = True
 
     def run(self):
         try:
-            self.client.pull_model(self.model, on_progress=lambda evt: self.progress.emit(evt))
-            self.done.emit(True, "")
+            completed = self.client.pull_model(
+                self.model,
+                on_progress=lambda evt: self.progress.emit(evt),
+                should_cancel=lambda: self._cancelled,
+            )
+            self.done.emit(completed, not completed, "")
         except Exception as exc:  # noqa: BLE001 - se reporta al usuario, no se traga
-            self.done.emit(False, str(exc))
+            # Si ya habíamos pedido cancelar, un error de conexión es la consecuencia
+            # esperada de cortar el stream, no algo que valga la pena reportar.
+            if self._cancelled:
+                self.done.emit(False, True, "")
+            else:
+                self.done.emit(False, False, str(exc))
 
 
 class SimpleWorker(QThread):
@@ -181,6 +196,11 @@ class TrayPanel(QWidget):
 
         root.addWidget(self._separator("Modelos instalados"))
 
+        self.memory_lbl = QLabel("")
+        self.memory_lbl.setStyleSheet("color: palette(mid); font-size: 90%;")
+        self.memory_lbl.setVisible(False)
+        root.addWidget(self.memory_lbl)
+
         self.models_container = QWidget()
         self.models_layout = QVBoxLayout(self.models_container)
         self.models_layout.setContentsMargins(0, 0, 0, 0)
@@ -207,10 +227,20 @@ class TrayPanel(QWidget):
         catalog_scroll.setFrameShape(QFrame.Shape.NoFrame)
         root.addWidget(catalog_scroll)
 
+        progress_row = QHBoxLayout()
+        progress_row.setSpacing(6)
         self.progress_bar = QProgressBar()
         self.progress_bar.setVisible(False)
         self.progress_bar.setTextVisible(True)
-        root.addWidget(self.progress_bar)
+        progress_row.addWidget(self.progress_bar, 1)
+        self.cancel_btn = QPushButton("Cancelar")
+        self.cancel_btn.setFixedWidth(76)
+        self.cancel_btn.setToolTip("Cortar la descarga en curso")
+        self.cancel_btn.setVisible(False)
+        self.cancel_btn.clicked.connect(self._cancel_pull)
+        progress_row.addWidget(self.cancel_btn)
+        root.addLayout(progress_row)
+
         self.progress_lbl = QLabel("")
         self.progress_lbl.setStyleSheet("color: palette(mid);")
         self.progress_lbl.setVisible(False)
@@ -296,18 +326,35 @@ class TrayPanel(QWidget):
         else:
             self.toggle_btn.setText("Encender modelo")
 
-        self._rebuild_model_list()
-        self._rebuild_catalog()
+        # Una sola pasada por la API por refresco: antes cada _rebuild_* pedía
+        # /api/tags por su cuenta, duplicando el trabajo cada 3 segundos.
+        installed = self.tray.client.installed_models_detailed()
+        running = self.tray.client.running_models()
 
-    def _rebuild_model_list(self):
+        self._update_memory_label(running)
+        self._rebuild_model_list(installed, running)
+        self._rebuild_catalog(installed)
+
+    def _update_memory_label(self, running):
+        total, vram, count = memory_summary(running)
+        if not count:
+            self.memory_lbl.setVisible(False)
+            return
+        plural = "s" if count > 1 else ""
+        text = f"{count} modelo{plural} en memoria · {human_size(total)}"
+        if vram:
+            text += f" ({human_size(vram)} en GPU)"
+        self.memory_lbl.setText(text)
+        self.memory_lbl.setVisible(True)
+
+    def _rebuild_model_list(self, installed, running):
         while self.models_layout.count():
             item = self.models_layout.takeAt(0)
             w = item.widget()
             if w:
                 w.deleteLater()
 
-        installed = self.tray.client.installed_models_detailed()
-        running = {m.get("name"): m for m in self.tray.client.running_models()}
+        running = {m.get("name"): m for m in running}
         active_model = self.tray.cfg["model"]
 
         if not installed:
@@ -331,14 +378,14 @@ class TrayPanel(QWidget):
             row.delete_clicked.connect(self._on_delete_model)
             self.models_layout.addWidget(row)
 
-    def _rebuild_catalog(self):
+    def _rebuild_catalog(self, installed):
         while self.catalog_layout.count():
             item = self.catalog_layout.takeAt(0)
             w = item.widget()
             if w:
                 w.deleteLater()
 
-        installed_names = {m.get("name") for m in self.tray.client.installed_models_detailed()}
+        installed_names = {m.get("name") for m in installed}
         busy = self.pull_worker is not None
 
         pending = [(tag, hint) for tag, hint in CATALOG if tag not in installed_names]
@@ -384,35 +431,63 @@ class TrayPanel(QWidget):
             return
         self.progress_bar.setVisible(True)
         self.progress_bar.setRange(0, 0)
+        self.cancel_btn.setVisible(True)
+        self.cancel_btn.setEnabled(True)
         self.progress_lbl.setVisible(True)
         self.progress_lbl.setText(f"Iniciando descarga de {tag}...")
 
         self.pull_worker = PullWorker(self.tray.client, tag)
         self.pull_worker.progress.connect(self._on_pull_progress)
-        self.pull_worker.done.connect(lambda ok, err: self._on_pull_done(tag, ok, err))
+        self.pull_worker.done.connect(
+            lambda ok, cancelled, err: self._on_pull_done(tag, ok, cancelled, err)
+        )
         self.pull_worker.start()
-        self._rebuild_catalog()
+        self.refresh()
+
+    def _cancel_pull(self):
+        if self.pull_worker is None:
+            return
+        self.pull_worker.cancel()
+        self.cancel_btn.setEnabled(False)
+        self.progress_lbl.setText("Cancelando descarga...")
 
     def _on_pull_progress(self, evt):
         status = evt.get("status", "")
         total = evt.get("total", 0)
         completed = evt.get("completed", 0)
         if total:
-            self.progress_bar.setRange(0, total)
-            self.progress_bar.setValue(completed)
-            self.progress_lbl.setText(f"{status} · {completed / total * 100:.0f}%")
+            # La barra se mide en porcentaje, no en bytes: QProgressBar usa enteros
+            # de 32 bits y el tamaño de cualquier modelo de más de ~2.1 GB desborda
+            # el rango, lo que dejaba la barra saltando o clavada.
+            self.progress_bar.setRange(0, 100)
+            self.progress_bar.setValue(int(completed / total * 100))
+            self.progress_lbl.setText(
+                f"{status} · {human_size(completed)} de {human_size(total)}"
+            )
         else:
             self.progress_bar.setRange(0, 0)
             self.progress_lbl.setText(status)
 
-    def _on_pull_done(self, tag, ok, err):
+    def _on_pull_done(self, tag, ok, cancelled, err):
+        # `done` se emite desde dentro de run(), así que el QThread todavía no
+        # terminó del todo. Se mueve a la lista de descartados en vez de soltar la
+        # última referencia acá: PyQt6 no tolera que se recolecte un QThread vivo.
+        if self.pull_worker is not None:
+            self._bg_workers.append(self.pull_worker)
+            self._bg_workers = [w for w in self._bg_workers if w.isRunning()]
         self.pull_worker = None
         self.progress_bar.setVisible(False)
+        self.cancel_btn.setVisible(False)
         self.progress_lbl.setVisible(False)
+        # Siempre se avisa por notificación del sistema y no por diálogo: una descarga
+        # puede terminar con el panel cerrado, y un modal huérfano en medio de la
+        # pantalla es peor que una notificación que se va sola.
         if ok:
             self.tray.showMessage("Ollama Toolbox", f"'{tag}' descargado correctamente.")
+        elif cancelled:
+            self.tray.showMessage("Ollama Toolbox", f"Descarga de '{tag}' cancelada.")
         else:
-            self._modal(QMessageBox.warning, "Ollama Toolbox", f"No se pudo descargar '{tag}':\n{err}")
+            self.tray.notify_error(f"No se pudo descargar '{tag}':\n{err}")
         self.refresh()
 
     def _run_bg(self, fn, on_done=None):

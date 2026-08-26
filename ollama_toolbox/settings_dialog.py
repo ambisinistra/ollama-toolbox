@@ -26,6 +26,20 @@ def open_settings_dialog(parent, cfg):
     poll_spin.setValue(int(cfg["poll_interval_seconds"]))
     form.addRow("Intervalo de refresco (s):", poll_spin)
 
+    # -1 se muestra como "para siempre": es el mínimo del rango, así que QSpinBox
+    # lo reemplaza por ese texto en vez de mostrar un número negativo sin sentido.
+    keep_alive_spin = QSpinBox()
+    keep_alive_spin.setRange(-1, 86400)
+    keep_alive_spin.setSpecialValueText("para siempre")
+    keep_alive_spin.setSuffix(" s")
+    keep_alive_spin.setValue(int(cfg.get("keep_alive_seconds", -1)))
+    keep_alive_spin.setToolTip(
+        "Cuánto mantiene Ollama el modelo en memoria tras encenderlo.\n"
+        "'para siempre' lo deja cargado hasta que lo apagues a mano;\n"
+        "un valor en segundos lo descarga solo tras ese tiempo sin uso."
+    )
+    form.addRow("Mantener en memoria:", keep_alive_spin)
+
     timeout_spin = QSpinBox()
     timeout_spin.setRange(15, 1800)
     timeout_spin.setSuffix(" s")
@@ -49,5 +63,6 @@ def open_settings_dialog(parent, cfg):
         cfg["terminal_command"] = terminal_edit.text().strip() or cfg["terminal_command"]
         cfg["poll_interval_seconds"] = poll_spin.value()
         cfg["busy_timeout_seconds"] = timeout_spin.value()
+        cfg["keep_alive_seconds"] = keep_alive_spin.value()
         return True
     return False

@@ -213,10 +213,14 @@ class OllamaToolbox(QSystemTrayIcon):
         elif self.state in (STATE_IDLE, STATE_STOPPED):
             self._run_async(STATE_LOADING, self._do_load)
 
+    def notify_error(self, message):
+        """Avisa de un fallo por notificación del sistema, sin diálogo modal."""
+        self.showMessage("Ollama Toolbox", message, QSystemTrayIcon.MessageIcon.Warning)
+
     def _do_load(self):
         if self.service.scope != "none" and self.service.is_active() is False:
             self.service.start()
-        self.client.load_model(self.cfg["model"])
+        self.client.load_model(self.cfg["model"], keep_alive=int(self.cfg.get("keep_alive_seconds", -1)))
 
     def _do_unload(self):
         self.client.unload_model(self.cfg["model"])
