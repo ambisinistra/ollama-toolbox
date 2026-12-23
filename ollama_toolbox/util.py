@@ -1,9 +1,9 @@
 def memory_summary(running_models):
-    """Resume cuánta memoria ocupan en total los modelos cargados.
+    """Summarizes how much memory the loaded models take in total.
 
-    Recibe la lista cruda de /api/ps y devuelve (total_bytes, vram_bytes, count).
-    Ollama informa `size` como el total residente y `size_vram` como la porción que
-    está en GPU, así que lo que no es VRAM se considera RAM del sistema.
+    Receives the raw list from /api/ps and returns (total_bytes, vram_bytes, count).
+    Ollama reports `size` as the total resident size and `size_vram` as the portion
+    on GPU, so whatever is not VRAM is treated as system RAM.
     """
     total = sum(m.get("size", 0) or 0 for m in running_models)
     vram = sum(m.get("size_vram", 0) or 0 for m in running_models)

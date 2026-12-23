@@ -6,5 +6,5 @@ rm -f "$HOME/.local/share/applications/ollama-toolbox.desktop"
 rm -f "$HOME/.config/autostart/ollama-toolbox.desktop"
 rm -f "$HOME/.local/share/icons/hicolor/scalable/apps/ollama-toolbox.svg"
 
-echo "Ollama Toolbox desinstalado."
-echo "La configuración en ~/.config/ollama-toolbox se conservó (bórrala a mano si ya no la quieres)."
+echo "Ollama Toolbox uninstalled."
+echo "Config in ~/.config/ollama-toolbox was kept (delete it by hand if you no longer want it)."

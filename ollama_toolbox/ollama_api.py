@@ -6,7 +6,7 @@ import urllib.request
 
 
 class OllamaClient:
-    """Cliente mínimo para la API HTTP local de Ollama (sin dependencias externas)."""
+    """Minimal client for Ollama's local HTTP API (no external dependencies)."""
 
     def __init__(self, host):
         self.host = host.rstrip("/")
@@ -48,7 +48,7 @@ class OllamaClient:
             return []
 
     def installed_models_detailed(self):
-        """Igual que installed_models pero con size/modified_at/etc. crudos de /api/tags."""
+        """Same as installed_models but with raw size/modified_at/etc. from /api/tags."""
         try:
             data = self._get("/api/tags", timeout=5)
             return data.get("models", [])
@@ -56,15 +56,15 @@ class OllamaClient:
             return []
 
     def pull_model(self, model, on_progress=None, timeout=3600, should_cancel=None):
-        """Descarga un modelo, reportando cada evento de progreso NDJSON vía on_progress(dict).
+        """Downloads a model, reporting each NDJSON progress event via on_progress(dict).
 
-        `should_cancel` es un callable sin argumentos que se consulta antes de cada
-        evento; si devuelve True se corta la conexión y se sale. Devuelve True si la
-        descarga terminó completa, False si se canceló.
+        `should_cancel` is a zero-argument callable checked before each event; if
+        it returns True the connection is closed and the call returns. Returns True
+        if the download completed fully, False if it was cancelled.
 
-        Ojo: la cancelación se atiende entre líneas del stream, así que depende de que
-        Ollama siga emitiendo eventos de progreso (lo hace varias veces por segundo
-        mientras baja). Si el servidor deja de responder, manda el `timeout`.
+        Note: cancellation is handled between stream lines, so it depends on Ollama
+        continuing to emit progress events (it does so several times per second
+        while downloading). If the server stops responding, `timeout` decides.
         """
         req = urllib.request.Request(
             f"{self.host}/api/pull",
@@ -102,10 +102,10 @@ class OllamaClient:
             return r.read()
 
     def load_model(self, model, keep_alive=-1):
-        """Precarga el modelo en memoria.
+        """Preloads the model into memory.
 
-        `keep_alive` en segundos; -1 lo mantiene cargado indefinidamente (el default
-        histórico de esta app) y 0 lo descarga apenas termina.
+        `keep_alive` in seconds; -1 keeps it loaded indefinitely (this app's
+        historical default) and 0 unloads it as soon as it finishes.
         """
         self._post(
             "/api/generate",
@@ -114,7 +114,7 @@ class OllamaClient:
         )
 
     def unload_model(self, model):
-        """Descarga el modelo de memoria (equivalente a `ollama stop`)."""
+        """Unloads the model from memory (equivalent to `ollama stop`)."""
         ollama_bin = shutil.which("ollama")
         if ollama_bin:
             subprocess.run([ollama_bin, "stop", model], capture_output=True, text=True, timeout=30)
@@ -123,7 +123,7 @@ class OllamaClient:
 
 
 class ServiceManager:
-    """Controla el servicio de Ollama vía systemd, si está configurado para hacerlo."""
+    """Controls the Ollama service via systemd, if configured to do so."""
 
     def __init__(self, service_name, scope):
         self.service_name = service_name
@@ -150,7 +150,7 @@ class ServiceManager:
 
     def start(self):
         if self.scope == "none":
-            return False, "service_scope está en 'none': no hay servicio configurado."
+            return False, "service_scope is set to 'none': no service configured."
         try:
             r = self._systemctl("start", self.service_name)
             return r.returncode == 0, r.stderr.strip()
@@ -159,7 +159,7 @@ class ServiceManager:
 
     def stop(self):
         if self.scope == "none":
-            return False, "service_scope está en 'none': no hay servicio configurado."
+            return False, "service_scope is set to 'none': no service configured."
         try:
             r = self._systemctl("stop", self.service_name)
             return r.returncode == 0, r.stderr.strip()

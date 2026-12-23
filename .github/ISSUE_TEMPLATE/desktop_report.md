@@ -1,37 +1,37 @@
 ---
-name: Reporte de compatibilidad de escritorio
-about: Contanos si la app anda (o no) en tu entorno de escritorio
-title: 'Compatibilidad: '
+name: Desktop compatibility report
+about: Tell us whether the app works (or not) on your desktop environment
+title: 'Compatibility: '
 labels: compatibility
 assignees: ''
 ---
 
-<!-- Este reporte es útil aunque TODO funcione perfecto. El proyecto se
-     desarrolló en KDE Plasma (Wayland) y necesitamos saber cómo se comporta
-     en otros lados. -->
+<!-- This report is useful even if EVERYTHING works perfectly. The project was
+     developed on KDE Plasma (Wayland) and we need to know how it behaves
+     elsewhere. -->
 
-## Entorno
+## Environment
 
-- Distro y versión:
-- Entorno de escritorio y versión:
-- Servidor gráfico: Wayland / X11
-- ¿Extensiones relevantes? (ej. AppIndicator en GNOME):
+- Distro and version:
+- Desktop environment and version:
+- Display server: Wayland / X11
+- Relevant extensions? (e.g. AppIndicator on GNOME):
 
-## Qué anduvo
+## What worked
 
-- [ ] El icono aparece en la bandeja
-- [ ] El icono cambia de color según el estado
-- [ ] Clic izquierdo abre el panel
-- [ ] El panel se posiciona cerca del icono (no en una esquina rara)
-- [ ] Doble clic enciende/apaga el modelo
-- [ ] Clic derecho abre el menú
-- [ ] Las notificaciones aparecen
-- [ ] "Abrir chat en terminal" funciona
+- [ ] The icon appears in the tray
+- [ ] The icon changes color with the state
+- [ ] Left click opens the panel
+- [ ] The panel positions near the icon (not in a weird corner)
+- [ ] Double click turns the model on/off
+- [ ] Right click opens the menu
+- [ ] Notifications appear
+- [ ] "Open chat in terminal" works
 
-## Detalles de lo que falló
+## Details of what failed
 
-<!-- Si destildaste algo arriba, contá qué pasó exactamente. -->
+<!-- If you unchecked something above, describe exactly what happened. -->
 
-## Capturas
+## Screenshots
 
-<!-- Muy útiles para problemas de posicionamiento o de renderizado del icono. -->
+<!-- Very useful for positioning or icon rendering issues. -->

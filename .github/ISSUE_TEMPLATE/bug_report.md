@@ -1,45 +1,44 @@
 ---
-name: Reportar un bug
-about: Algo no funciona como debería
+name: Report a bug
+about: Something doesn't work as it should
 title: ''
 labels: bug
 assignees: ''
 ---
 
-## Qué pasa
+## What happens
 
-<!-- Descripción corta del problema. -->
+<!-- Short description of the problem. -->
 
-## Pasos para reproducirlo
+## Steps to reproduce
 
 1.
 2.
 3.
 
-## Qué esperabas que pasara
+## What you expected to happen
 
-## Entorno
+## Environment
 
-<!-- Esto importa mucho: la mayoría de los bugs de este proyecto son
-     específicos del escritorio. -->
+<!-- This matters a lot: most bugs in this project are desktop-specific. -->
 
-- Distro y versión:
-- Entorno de escritorio (KDE Plasma, GNOME, XFCE, Cinnamon...):
-- Servidor gráfico: Wayland / X11
-- Versión de Python (`python3 --version`):
-- Versión de PyQt6 (`python3 -c "import PyQt6.QtCore as c; print(c.PYQT_VERSION_STR)"`):
-- Versión de Ollama (`ollama --version`):
-- `service_scope` en tu config (`user` / `system` / `none`):
+- Distro and version:
+- Desktop environment (KDE Plasma, GNOME, XFCE, Cinnamon...):
+- Display server: Wayland / X11
+- Python version (`python3 --version`):
+- PyQt6 version (`python3 -c "import PyQt6.QtCore as c; print(c.PYQT_VERSION_STR)"`):
+- Ollama version (`ollama --version`):
+- `service_scope` in your config (`user` / `system` / `none`):
 
-## Salida en consola
+## Console output
 
-<!-- Corré la app desde una terminal con:
+<!-- Run the app from a terminal with:
        PYTHONPATH=. python3 -m ollama_toolbox
-     y pegá acá cualquier error o traceback. -->
+     and paste any error or traceback here. -->
 
 ```
 ```
 
-## Notas extra
+## Extra notes
 
-<!-- Capturas de pantalla del icono o el panel si el problema es visual. -->
+<!-- Screenshots of the icon or panel if the issue is visual. -->

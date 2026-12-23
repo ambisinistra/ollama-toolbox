@@ -6,24 +6,24 @@ CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / 
 CONFIG_FILE = CONFIG_DIR / "config.json"
 
 DEFAULTS = {
-    # Modelo que este icono enciende/apaga. Cámbialo desde el menú "Cambiar modelo...".
+    # Model this icon turns on/off. Change it from the "Change model..." menu.
     "model": "qwen2.5-coder:7b",
     "host": "http://127.0.0.1:11434",
     # "user"   -> systemctl --user start/stop <service_name>
-    # "system" -> pkexec systemctl start/stop <service_name> (pide contraseña gráfica)
-    # "none"   -> no gestionar el servidor, solo cargar/descargar el modelo vía la API
+    # "system" -> pkexec systemctl start/stop <service_name> (prompts for password graphically)
+    # "none"   -> don't manage the server, only load/unload the model via the API
     "service_scope": "user",
     "service_name": "ollama.service",
     "poll_interval_seconds": 4,
     "terminal_command": "konsole -e",
-    # Cuánto tiempo (en segundos) Ollama mantiene el modelo en memoria después de
-    # cargarlo. -1 = para siempre, hasta que lo apagues a mano (el comportamiento
-    # histórico). Un valor positivo lo descarga solo tras ese tiempo de inactividad,
-    # útil para modelos que usás poco y no querés que ocupen VRAM indefinidamente.
+    # How long (in seconds) Ollama keeps the model in memory after loading it.
+    # -1 = forever, until you turn it off by hand (the historical behavior).
+    # A positive value unloads it automatically after that much idle time,
+    # handy for models you rarely use and don't want sitting in VRAM indefinitely.
     "keep_alive_seconds": -1,
-    # Si "encender"/"apagar" no terminan en este tiempo (hilo colgado, conexión que
-    # nunca cerró, el servicio de Ollama se reinició a mitad de la petición, etc.),
-    # se fuerza una verificación real del estado en vez de quedar congelado para siempre.
+    # If "turn on"/"turn off" does not finish within this time (stuck thread,
+    # connection that never closed, Ollama service restarted mid-request, etc.),
+    # a real state check is forced instead of staying frozen forever.
     "busy_timeout_seconds": 120,
 }
 

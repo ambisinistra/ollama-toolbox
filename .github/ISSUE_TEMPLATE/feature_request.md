@@ -1,30 +1,30 @@
 ---
-name: Proponer una mejora
-about: Una idea para que la app haga algo que hoy no hace
+name: Propose an improvement
+about: An idea for the app to do something it doesn't do today
 title: ''
 labels: enhancement
 assignees: ''
 ---
 
-## Qué problema resolvería
+## What problem would it solve
 
-<!-- Contá la situación concreta, no solo la solución que imaginás.
-     "Tengo que abrir la terminal para X" es más útil que "agreguen un botón". -->
+<!-- Describe the concrete situation, not just the solution you imagine.
+     "I have to open the terminal for X" is more useful than "add a button". -->
 
-## Cómo lo imaginás
+## How you imagine it
 
-<!-- Si tenés una idea de cómo debería verse o comportarse, contala. -->
+<!-- If you have an idea of how it should look or behave, share it. -->
 
-## ¿Está en la lista de Próximos pasos?
+## Is it on the Roadmap?
 
-<!-- Mirá la sección "Próximos pasos" del README. Si tu idea ya está ahí,
-     enlazala y contá si la querés tomar vos. -->
+<!-- Check the "Roadmap" section of the README. If your idea is already there,
+     link it and say whether you want to take it on yourself. -->
 
-## Alternativas que consideraste
+## Alternatives you considered
 
-<!-- Opcional. -->
+<!-- Optional. -->
 
 ---
 
-<!-- Recordá que el proyecto busca mantenerse chico y sin dependencias pesadas.
-     Las propuestas que no agregan dependencias nuevas tienen el camino más fácil. -->
+<!-- Remember the project aims to stay small and free of heavy dependencies.
+     Proposals that don't add new dependencies have the easiest path. -->

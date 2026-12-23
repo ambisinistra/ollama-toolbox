@@ -20,7 +20,7 @@ from .util import human_size, memory_summary
 
 class PullWorker(QThread):
     progress = pyqtSignal(dict)
-    # (ok, cancelada, mensaje_de_error)
+    # (ok, cancelled, error_message)
     done = pyqtSignal(bool, bool, str)
 
     def __init__(self, client, model):
@@ -30,7 +30,7 @@ class PullWorker(QThread):
         self._cancelled = False
 
     def cancel(self):
-        """Pide cortar la descarga. Se atiende en el próximo evento del stream."""
+        """Requests stopping the download. Handled at the next stream event."""
         self._cancelled = True
 
     def run(self):
@@ -41,9 +41,9 @@ class PullWorker(QThread):
                 should_cancel=lambda: self._cancelled,
             )
             self.done.emit(completed, not completed, "")
-        except Exception as exc:  # noqa: BLE001 - se reporta al usuario, no se traga
-            # Si ya habíamos pedido cancelar, un error de conexión es la consecuencia
-            # esperada de cortar el stream, no algo que valga la pena reportar.
+        except Exception as exc:  # noqa: BLE001 - reported to the user, not swallowed
+            # If we already asked to cancel, a connection error is the expected
+            # consequence of cutting the stream, not something worth reporting.
             if self._cancelled:
                 self.done.emit(False, True, "")
             else:
@@ -97,22 +97,22 @@ class ModelRow(QWidget):
         layout.addWidget(size_lbl)
 
         if not is_active:
-            use_btn = QPushButton("Usar")
+            use_btn = QPushButton("Use")
             use_btn.setFixedWidth(50)
-            use_btn.setToolTip("Controlar este modelo con el icono de la bandeja")
+            use_btn.setToolTip("Control this model with the tray icon")
             use_btn.clicked.connect(lambda: self.use_clicked.emit(self.name))
             layout.addWidget(use_btn)
 
         if is_loaded:
-            stop_btn = QPushButton("Detener")
+            stop_btn = QPushButton("Stop")
             stop_btn.setFixedWidth(62)
-            stop_btn.setToolTip("Descargar este modelo de memoria")
+            stop_btn.setToolTip("Unload this model from memory")
             stop_btn.clicked.connect(lambda: self.stop_clicked.emit(self.name))
             layout.addWidget(stop_btn)
 
-        del_btn = QPushButton("Eliminar")
+        del_btn = QPushButton("Delete")
         del_btn.setFixedWidth(62)
-        del_btn.setToolTip("Borrar este modelo del disco")
+        del_btn.setToolTip("Delete this model from disk")
         del_btn.clicked.connect(lambda: self.delete_clicked.emit(self.name))
         layout.addWidget(del_btn)
 
@@ -137,7 +137,7 @@ class CatalogRow(QWidget):
         text_box.addWidget(hint_lbl)
         layout.addLayout(text_box, 1)
 
-        dl_btn = QPushButton("Descargar")
+        dl_btn = QPushButton("Download")
         dl_btn.setFixedWidth(76)
         dl_btn.setEnabled(not busy)
         dl_btn.clicked.connect(lambda: self.download_clicked.emit(self.tag))
@@ -178,7 +178,7 @@ class TrayPanel(QWidget):
         header.addStretch(1)
         settings_btn = QPushButton("⚙")
         settings_btn.setFixedSize(24, 24)
-        settings_btn.setToolTip("Configuración")
+        settings_btn.setToolTip("Settings")
         settings_btn.setFlat(True)
         settings_btn.setStyleSheet("QPushButton { font-size: 14px; border: none; } QPushButton:hover { background: palette(midlight); border-radius: 4px; }")
         settings_btn.clicked.connect(self._open_settings)
@@ -190,11 +190,11 @@ class TrayPanel(QWidget):
         self.status_lbl.setWordWrap(True)
         root.addWidget(self.status_lbl)
 
-        self.toggle_btn = QPushButton("Encender modelo")
+        self.toggle_btn = QPushButton("Turn on model")
         self.toggle_btn.clicked.connect(self._on_toggle)
         root.addWidget(self.toggle_btn)
 
-        root.addWidget(self._separator("Modelos instalados"))
+        root.addWidget(self._separator("Installed models"))
 
         self.memory_lbl = QLabel("")
         self.memory_lbl.setStyleSheet("color: palette(mid); font-size: 90%;")
@@ -213,7 +213,7 @@ class TrayPanel(QWidget):
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         root.addWidget(scroll)
 
-        root.addWidget(self._separator("Descargar modelo"))
+        root.addWidget(self._separator("Download model"))
 
         self.catalog_container = QWidget()
         self.catalog_layout = QVBoxLayout(self.catalog_container)
@@ -233,9 +233,9 @@ class TrayPanel(QWidget):
         self.progress_bar.setVisible(False)
         self.progress_bar.setTextVisible(True)
         progress_row.addWidget(self.progress_bar, 1)
-        self.cancel_btn = QPushButton("Cancelar")
+        self.cancel_btn = QPushButton("Cancel")
         self.cancel_btn.setFixedWidth(76)
-        self.cancel_btn.setToolTip("Cortar la descarga en curso")
+        self.cancel_btn.setToolTip("Stop the current download")
         self.cancel_btn.setVisible(False)
         self.cancel_btn.clicked.connect(self._cancel_pull)
         progress_row.addWidget(self.cancel_btn)
@@ -248,7 +248,7 @@ class TrayPanel(QWidget):
 
         footer = QHBoxLayout()
         footer.addStretch(1)
-        close_btn = QPushButton("Cerrar")
+        close_btn = QPushButton("Close")
         close_btn.clicked.connect(self.close)
         footer.addWidget(close_btn)
         root.addLayout(footer)
@@ -262,7 +262,7 @@ class TrayPanel(QWidget):
         lbl.setStyleSheet("color: palette(mid); font-weight: 600; margin-top: 4px;")
         return lbl
 
-    # -- visibilidad -------------------------------------------------------
+    # -- visibility --------------------------------------------------------
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -278,7 +278,7 @@ class TrayPanel(QWidget):
         return super().event(e)
 
     def _modal(self, fn, *args, **kwargs):
-        """Ejecuta un QMessageBox.* estático sin que WindowDeactivate cierre el panel de golpe."""
+        """Runs a static QMessageBox.* without WindowDeactivate closing the panel abruptly."""
         self._modal_open = True
         try:
             return fn(self, *args, **kwargs)
@@ -305,7 +305,7 @@ class TrayPanel(QWidget):
         self.raise_()
         self.activateWindow()
 
-    # -- datos ---------------------------------------------------------------
+    # -- data ----------------------------------------------------------------
 
     def refresh(self):
         from .app import STATE_LOADING, STATE_UNLOADING, STATE_LOADED, STATUS_LABELS
@@ -318,16 +318,16 @@ class TrayPanel(QWidget):
         busy = state in (STATE_LOADING, STATE_UNLOADING)
         self.toggle_btn.setEnabled(not busy)
         if state == STATE_LOADING:
-            self.toggle_btn.setText("Encendiendo...")
+            self.toggle_btn.setText("Turning on...")
         elif state == STATE_UNLOADING:
-            self.toggle_btn.setText("Apagando...")
+            self.toggle_btn.setText("Turning off...")
         elif state == STATE_LOADED:
-            self.toggle_btn.setText("Apagar modelo")
+            self.toggle_btn.setText("Turn off model")
         else:
-            self.toggle_btn.setText("Encender modelo")
+            self.toggle_btn.setText("Turn on model")
 
-        # Una sola pasada por la API por refresco: antes cada _rebuild_* pedía
-        # /api/tags por su cuenta, duplicando el trabajo cada 3 segundos.
+        # A single pass through the API per refresh: previously each _rebuild_*
+        # asked for /api/tags on its own, duplicating the work every 3 seconds.
         installed = self.tray.client.installed_models_detailed()
         running = self.tray.client.running_models()
 
@@ -340,10 +340,10 @@ class TrayPanel(QWidget):
         if not count:
             self.memory_lbl.setVisible(False)
             return
-        plural = "s" if count > 1 else ""
-        text = f"{count} modelo{plural} en memoria · {human_size(total)}"
+        model_word = "model" if count == 1 else "models"
+        text = f"{count} {model_word} in memory · {human_size(total)}"
         if vram:
-            text += f" ({human_size(vram)} en GPU)"
+            text += f" ({human_size(vram)} on GPU)"
         self.memory_lbl.setText(text)
         self.memory_lbl.setVisible(True)
 
@@ -358,7 +358,7 @@ class TrayPanel(QWidget):
         active_model = self.tray.cfg["model"]
 
         if not installed:
-            empty = QLabel("No hay modelos instalados todavía.")
+            empty = QLabel("No models installed yet.")
             empty.setStyleSheet("color: palette(mid);")
             self.models_layout.addWidget(empty)
             return
@@ -390,7 +390,7 @@ class TrayPanel(QWidget):
 
         pending = [(tag, hint) for tag, hint in CATALOG if tag not in installed_names]
         if not pending:
-            done_lbl = QLabel("Ya tenés todo el catálogo sugerido instalado.")
+            done_lbl = QLabel("You already have the whole suggested catalog installed.")
             done_lbl.setStyleSheet("color: palette(mid);")
             self.catalog_layout.addWidget(done_lbl)
             return
@@ -400,7 +400,7 @@ class TrayPanel(QWidget):
             row.download_clicked.connect(self._start_pull)
             self.catalog_layout.addWidget(row)
 
-    # -- acciones -------------------------------------------------------------
+    # -- actions -------------------------------------------------------------
 
     def _on_toggle(self):
         self.tray.toggle_model()
@@ -418,8 +418,8 @@ class TrayPanel(QWidget):
     def _on_delete_model(self, name):
         resp = self._modal(
             QMessageBox.question,
-            "Eliminar modelo",
-            f"¿Eliminar '{name}' del disco? Esta acción no se puede deshacer.",
+            "Delete model",
+            f"Delete '{name}' from disk? This action cannot be undone.",
         )
         if resp != QMessageBox.StandardButton.Yes:
             return
@@ -427,14 +427,14 @@ class TrayPanel(QWidget):
 
     def _start_pull(self, tag):
         if self.pull_worker is not None:
-            self._modal(QMessageBox.information, "Ollama Toolbox", "Ya hay una descarga en curso.")
+            self._modal(QMessageBox.information, "Ollama Toolbox", "A download is already in progress.")
             return
         self.progress_bar.setVisible(True)
         self.progress_bar.setRange(0, 0)
         self.cancel_btn.setVisible(True)
         self.cancel_btn.setEnabled(True)
         self.progress_lbl.setVisible(True)
-        self.progress_lbl.setText(f"Iniciando descarga de {tag}...")
+        self.progress_lbl.setText(f"Starting download of {tag}...")
 
         self.pull_worker = PullWorker(self.tray.client, tag)
         self.pull_worker.progress.connect(self._on_pull_progress)
@@ -449,29 +449,30 @@ class TrayPanel(QWidget):
             return
         self.pull_worker.cancel()
         self.cancel_btn.setEnabled(False)
-        self.progress_lbl.setText("Cancelando descarga...")
+        self.progress_lbl.setText("Cancelling download...")
 
     def _on_pull_progress(self, evt):
         status = evt.get("status", "")
         total = evt.get("total", 0)
         completed = evt.get("completed", 0)
         if total:
-            # La barra se mide en porcentaje, no en bytes: QProgressBar usa enteros
-            # de 32 bits y el tamaño de cualquier modelo de más de ~2.1 GB desborda
-            # el rango, lo que dejaba la barra saltando o clavada.
+            # The bar is measured in percentage, not bytes: QProgressBar uses
+            # 32-bit integers and the size of any model over ~2.1 GB overflows
+            # the range, which left the bar jumping or stuck.
             self.progress_bar.setRange(0, 100)
             self.progress_bar.setValue(int(completed / total * 100))
             self.progress_lbl.setText(
-                f"{status} · {human_size(completed)} de {human_size(total)}"
+                f"{status} · {human_size(completed)} of {human_size(total)}"
             )
         else:
             self.progress_bar.setRange(0, 0)
             self.progress_lbl.setText(status)
 
     def _on_pull_done(self, tag, ok, cancelled, err):
-        # `done` se emite desde dentro de run(), así que el QThread todavía no
-        # terminó del todo. Se mueve a la lista de descartados en vez de soltar la
-        # última referencia acá: PyQt6 no tolera que se recolecte un QThread vivo.
+        # `done` is emitted from inside run(), so the QThread hasn't fully
+        # finished yet. It is moved into the discarded list instead of dropping
+        # the last reference here: PyQt6 does not tolerate a live QThread being
+        # garbage-collected.
         if self.pull_worker is not None:
             self._bg_workers.append(self.pull_worker)
             self._bg_workers = [w for w in self._bg_workers if w.isRunning()]
@@ -479,15 +480,15 @@ class TrayPanel(QWidget):
         self.progress_bar.setVisible(False)
         self.cancel_btn.setVisible(False)
         self.progress_lbl.setVisible(False)
-        # Siempre se avisa por notificación del sistema y no por diálogo: una descarga
-        # puede terminar con el panel cerrado, y un modal huérfano en medio de la
-        # pantalla es peor que una notificación que se va sola.
+        # Always notify via system notification and not via dialog: a download
+        # can finish with the panel closed, and an orphaned modal in the middle
+        # of the screen is worse than a notification that fades on its own.
         if ok:
-            self.tray.showMessage("Ollama Toolbox", f"'{tag}' descargado correctamente.")
+            self.tray.showMessage("Ollama Toolbox", f"'{tag}' downloaded successfully.")
         elif cancelled:
-            self.tray.showMessage("Ollama Toolbox", f"Descarga de '{tag}' cancelada.")
+            self.tray.showMessage("Ollama Toolbox", f"Download of '{tag}' cancelled.")
         else:
-            self.tray.notify_error(f"No se pudo descargar '{tag}':\n{err}")
+            self.tray.notify_error(f"Could not download '{tag}':\n{err}")
         self.refresh()
 
     def _run_bg(self, fn, on_done=None):

@@ -11,8 +11,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.9 es el mínimo declarado en pyproject.toml; si algo rompe ahí,
-        # rompe para quien use una distro LTS vieja.
+        # 3.9 is the minimum declared in pyproject.toml; if something breaks
+        # there, it breaks for anyone on an older LTS distro.
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
 
     steps:
@@ -22,24 +22,24 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Instalar pytest
+      - name: Install pytest
         run: python -m pip install --upgrade pip pytest
 
-      - name: Correr los tests
-        # No se instala PyQt6 a propósito: la capa de red y los helpers no deben
-        # depender de ella, y este job lo verifica de hecho.
+      - name: Run the tests
+        # PyQt6 is deliberately not installed: the network layer and helpers
+        # must not depend on it, and this job verifies that in practice.
         run: python -m pytest -q
 
   syntax:
-    # La UI no se puede testear sin un escritorio, pero al menos verificamos que
-    # los módulos de PyQt6 compilen en la versión mínima soportada.
+    # The UI cannot be tested without a desktop, but at least we verify that
+    # the PyQt6 modules compile on the minimum supported version.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.9"
-      - name: Compilar todos los módulos
+      - name: Compile all modules
         run: python -m compileall -q ollama_toolbox
-      - name: Verificar los scripts de shell
+      - name: Check the shell scripts
         run: bash -n install.sh && bash -n uninstall.sh

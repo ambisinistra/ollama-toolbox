@@ -1,7 +1,7 @@
 [project]
 name = "ollama-toolbox"
 version = "0.2.0"
-description = "Icono de bandeja del sistema para encender y apagar modelos de Ollama con un clic"
+description = "System tray icon to turn Ollama models on and off with one click"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.9"
@@ -31,6 +31,6 @@ dev = ["pytest>=7.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# tests/ se suma al path para que conftest.py sea importable como módulo desde
-# los tests, además de actuar como conftest de pytest.
+# tests/ is added to the path so conftest.py can be imported as a module from
+# the tests, in addition to acting as pytest's conftest.
 pythonpath = [".", "tests"]

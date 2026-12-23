@@ -2,54 +2,54 @@ from PyQt6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QFormLayout, Q
 
 
 def open_settings_dialog(parent, cfg):
-    """Muestra un diálogo modal para editar cfg in-place. Devuelve True si se guardó."""
+    """Shows a modal dialog to edit cfg in place. Returns True if saved."""
     dlg = QDialog(parent)
-    dlg.setWindowTitle("Configuración de Ollama Toolbox")
+    dlg.setWindowTitle("Ollama Toolbox Settings")
     form = QFormLayout(dlg)
 
     host_edit = QLineEdit(cfg["host"])
-    form.addRow("Host de la API:", host_edit)
+    form.addRow("API host:", host_edit)
 
     scope_combo = QComboBox()
     scope_combo.addItems(["user", "system", "none"])
     scope_combo.setCurrentText(cfg["service_scope"])
-    form.addRow("Gestión del servicio:", scope_combo)
+    form.addRow("Service management:", scope_combo)
 
     service_edit = QLineEdit(cfg["service_name"])
-    form.addRow("Nombre del servicio:", service_edit)
+    form.addRow("Service name:", service_edit)
 
     terminal_edit = QLineEdit(cfg["terminal_command"])
-    form.addRow("Comando de terminal:", terminal_edit)
+    form.addRow("Terminal command:", terminal_edit)
 
     poll_spin = QSpinBox()
     poll_spin.setRange(2, 60)
     poll_spin.setValue(int(cfg["poll_interval_seconds"]))
-    form.addRow("Intervalo de refresco (s):", poll_spin)
+    form.addRow("Refresh interval (s):", poll_spin)
 
-    # -1 se muestra como "para siempre": es el mínimo del rango, así que QSpinBox
-    # lo reemplaza por ese texto en vez de mostrar un número negativo sin sentido.
+    # -1 is shown as "forever": it is the bottom of the range, so QSpinBox
+    # replaces it with that text instead of showing a meaningless negative number.
     keep_alive_spin = QSpinBox()
     keep_alive_spin.setRange(-1, 86400)
-    keep_alive_spin.setSpecialValueText("para siempre")
+    keep_alive_spin.setSpecialValueText("forever")
     keep_alive_spin.setSuffix(" s")
     keep_alive_spin.setValue(int(cfg.get("keep_alive_seconds", -1)))
     keep_alive_spin.setToolTip(
-        "Cuánto mantiene Ollama el modelo en memoria tras encenderlo.\n"
-        "'para siempre' lo deja cargado hasta que lo apagues a mano;\n"
-        "un valor en segundos lo descarga solo tras ese tiempo sin uso."
+        "How long Ollama keeps the model in memory after turning it on.\n"
+        "'forever' leaves it loaded until you turn it off by hand;\n"
+        "a value in seconds unloads it automatically after that much idle time."
     )
-    form.addRow("Mantener en memoria:", keep_alive_spin)
+    form.addRow("Keep in memory:", keep_alive_spin)
 
     timeout_spin = QSpinBox()
     timeout_spin.setRange(15, 1800)
     timeout_spin.setSuffix(" s")
     timeout_spin.setValue(int(cfg.get("busy_timeout_seconds", 120)))
     timeout_spin.setToolTip(
-        "Si encender/apagar no termina en este tiempo, se fuerza una verificación\n"
-        "real del estado en vez de quedar congelado (subilo si tenés modelos muy\n"
-        "grandes en un disco lento)."
+        "If turning on/off does not finish within this time, a real state check is\n"
+        "forced instead of staying frozen (raise it if you have very large models\n"
+        "on a slow disk)."
     )
-    form.addRow("Límite si se cuelga (s):", timeout_spin)
+    form.addRow("Stall timeout (s):", timeout_spin)
 
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
     buttons.accepted.connect(dlg.accept)

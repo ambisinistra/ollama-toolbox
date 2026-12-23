@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Instala Ollama Toolbox sin necesidad de pip/venv: usa PyQt6 del sistema
-# y crea un lanzador en ~/.local/bin que corre el paquete directamente.
+# Installs Ollama Toolbox without needing pip/venv: uses the system PyQt6
+# and creates a launcher in ~/.local/bin that runs the package directly.
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -9,21 +9,21 @@ APPS_DIR="$HOME/.local/share/applications"
 AUTOSTART_DIR="$HOME/.config/autostart"
 ICON_DIR="$HOME/.local/share/icons/hicolor/scalable/apps"
 
-echo "== Ollama Toolbox - instalación =="
+echo "== Ollama Toolbox - installation =="
 
 if ! command -v ollama >/dev/null 2>&1; then
-    echo "Aviso: no se encontró el comando 'ollama' en el PATH. Instala Ollama primero:"
+    echo "Warning: 'ollama' command not found in PATH. Install Ollama first:"
     echo "  https://ollama.com/download"
 fi
 
 if python3 -c "import PyQt6" >/dev/null 2>&1; then
-    echo "PyQt6 ya está disponible."
+    echo "PyQt6 is already available."
 elif command -v apt >/dev/null 2>&1; then
-    echo "Instalando python3-pyqt6 vía apt (puede pedir tu contraseña)..."
+    echo "Installing python3-pyqt6 via apt (it may ask for your password)..."
     sudo apt install -y python3-pyqt6
 else
-    echo "No se encontró PyQt6 y este sistema no usa apt."
-    echo "Instálalo manualmente, por ejemplo: pip install --user PyQt6"
+    echo "PyQt6 was not found and this system does not use apt."
+    echo "Install it manually, for example: pip install --user PyQt6"
     exit 1
 fi
 
@@ -41,7 +41,7 @@ cat > "$APPS_DIR/ollama-toolbox.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Ollama Toolbox
-Comment=Enciende y apaga modelos de Ollama desde la bandeja del sistema
+Comment=Turns Ollama models on and off from the system tray
 Exec=$BIN_DIR/ollama-toolbox
 Icon=ollama-toolbox
 Terminal=false
@@ -50,15 +50,15 @@ X-GNOME-Autostart-enabled=true
 EOF
 
 echo
-read -r -p "¿Iniciar Ollama Toolbox automáticamente al iniciar sesión? [S/n] " resp
-resp=${resp:-S}
-if [[ "$resp" =~ ^[Ss]$ ]]; then
+read -r -p "Start Ollama Toolbox automatically on login? [Y/n] " resp
+resp=${resp:-Y}
+if [[ "$resp" =~ ^[Yy]$ ]]; then
     cp "$APPS_DIR/ollama-toolbox.desktop" "$AUTOSTART_DIR/ollama-toolbox.desktop"
-    echo "Autoarranque activado (~/.config/autostart/ollama-toolbox.desktop)."
+    echo "Autostart enabled (~/.config/autostart/ollama-toolbox.desktop)."
 fi
 
 echo
-echo "Instalación completa."
-echo "  Ejecutar ahora:   ollama-toolbox &"
-echo "  Configuración:    ~/.config/ollama-toolbox/config.json"
-echo "  Modelo por defecto: qwen2.5-coder:7b (cámbialo desde el menú del icono)"
+echo "Installation complete."
+echo "  Run now:          ollama-toolbox &"
+echo "  Config:           ~/.config/ollama-toolbox/config.json"
+echo "  Default model:    qwen2.5-coder:7b (change it from the icon menu)"

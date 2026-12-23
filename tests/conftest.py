@@ -2,11 +2,10 @@ import json
 
 
 class FakeResponse:
-    """Sustituto de lo que devuelve urllib.request.urlopen.
+    """Stand-in for what urllib.request.urlopen returns.
 
-    Soporta las dos formas en que el cliente lo consume: `.read()` para las
-    respuestas de una sola pieza y la iteración línea por línea del stream NDJSON
-    de /api/pull.
+    Supports both ways the client consumes it: `.read()` for single-piece
+    responses and line-by-line iteration of the NDJSON stream from /api/pull.
     """
 
     def __init__(self, payload=None, lines=None):
@@ -35,10 +34,10 @@ class FakeResponse:
 
 
 class UrlopenSpy:
-    """Reemplaza urlopen y registra cada petición para poder afirmar sobre ellas."""
+    """Replaces urlopen and records every request so we can assert on them."""
 
     def __init__(self, responses):
-        # responses: dict {path_substring: FakeResponse o callable o Exception}
+        # responses: dict {path_substring: FakeResponse or callable or Exception}
         self.responses = responses
         self.calls = []
 
@@ -59,7 +58,7 @@ class UrlopenSpy:
                 if callable(resp):
                     return resp()
                 return resp
-        raise AssertionError(f"petición inesperada a {url}")
+        raise AssertionError(f"unexpected request to {url}")
 
     def last(self):
         return self.calls[-1]

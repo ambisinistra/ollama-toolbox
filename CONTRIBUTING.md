@@ -1,28 +1,27 @@
-# Contribuir a Ollama Toolbox
+# Contributing to Ollama Toolbox
 
-Gracias por el interés. Este proyecto es intencionalmente pequeño: una app de
-bandeja del sistema, sin dependencias fuera de PyQt6 y la librería estándar.
-La mejor contribución es la que mantiene esa propiedad.
+Thanks for your interest. This project is intentionally small: a system tray
+app with no dependencies beyond PyQt6 and the standard library. The best
+contribution is one that keeps it that way.
 
-Se aceptan issues y PRs en español o en inglés.
+Issues and PRs are welcome.
 
-## Antes de escribir código
+## Before writing code
 
-- Para un **bug**, abrí un issue con la plantilla correspondiente. Incluí tu
-  entorno de escritorio (KDE, GNOME, XFCE...), servidor gráfico (Wayland/X11)
-  y versión de Ollama — la mayoría de los problemas de este proyecto son
-  específicos del escritorio.
-- Para una **feature nueva**, abrí un issue primero y charlémoslo. Evita que
-  escribas algo que después no encaje.
-- Para algo de la lista de [Próximos pasos](README.md#próximos-pasos-pendientes-de-implementar),
-  comentá en un issue que lo estás tomando así no duplicamos esfuerzo.
+- For a **bug**, open an issue using the matching template. Include your desktop
+  environment (KDE, GNOME, XFCE...), display server (Wayland/X11) and Ollama
+  version — most issues in this project are desktop-specific.
+- For a **new feature**, open an issue first and let's discuss it. That avoids
+  writing something that doesn't fit afterwards.
+- For something from the [Roadmap](README.md#roadmap) list, comment on an issue
+  that you're taking it so we don't duplicate effort.
 
-Un PR con una sola casilla tachada de esa lista ya es bienvenido. No hace falta
-resolver todo de una vez.
+A PR with a single box ticked from that list is already welcome. No need to
+solve everything at once.
 
-## Entorno de desarrollo
+## Development environment
 
-No hace falta `pip install` ni venv: el paquete corre directamente desde el repo.
+No `pip install` or venv needed: the package runs straight from the repo.
 
 ```bash
 git clone https://github.com/tamecsoftware/ollama-toolbox.git
@@ -30,60 +29,60 @@ cd ollama-toolbox
 PYTHONPATH=. python3 -m ollama_toolbox
 ```
 
-Necesitás PyQt6 disponible en el sistema (`python3-pyqt6` en Debian/Ubuntu, o
-`pip install PyQt6`) y [Ollama](https://ollama.com/download) en el `PATH`.
+You need PyQt6 available on the system (`python3-pyqt6` on Debian/Ubuntu, or
+`pip install PyQt6`) and [Ollama](https://ollama.com/download) on `PATH`.
 
-Para correr los tests:
+To run the tests:
 
 ```bash
 python3 -m pytest
 ```
 
-Los tests no requieren PyQt6 ni un servidor de Ollama corriendo: cubren la capa
-de red y los helpers, con el HTTP mockeado.
+The tests need neither PyQt6 nor a running Ollama server: they cover the network
+layer and the helpers, with HTTP mocked.
 
-## Estilo
+## Style
 
-- Python 3.9+ — no uses sintaxis que rompa en 3.9 (nada de `match`, ni `X | Y`
-  en anotaciones en runtime).
-- Seguí el estilo del código que ya está: comentarios y textos de UI en español,
-  nombres de identificadores en inglés, líneas de ~100 caracteres.
-- Sin dependencias nuevas en tiempo de ejecución. Si creés que una hace falta de
-  verdad, justificala en el issue antes del PR.
-- La lógica de red vive en `ollama_api.py` y **no importa PyQt6**. Mantené esa
-  separación: hace que la parte testeable siga siendo testeable.
+- Python 3.9+ — don't use syntax that breaks on 3.9 (no `match`, no `X | Y` in
+  runtime annotations).
+- Follow the existing code style: comments and UI text in English, identifier
+  names in English, lines of ~100 characters.
+- No new runtime dependencies. If you believe one is really needed, justify it
+  in the issue before the PR.
+- Network logic lives in `ollama_api.py` and **does not import PyQt6**. Keep that
+  separation: it keeps the testable part testable.
 
-## Estructura
+## Layout
 
 ```
 ollama_toolbox/
-├── app.py              # icono de bandeja, menú, estado, polling
-├── panel.py            # panel de control (clic izquierdo)
-├── ollama_api.py       # cliente HTTP de la API de Ollama + control de systemd
-├── settings_dialog.py  # diálogo de configuración (⚙)
-├── catalog.py          # lista curada de modelos para descarga rápida
-├── config.py           # carga/guarda ~/.config/ollama-toolbox/config.json
-├── util.py             # helpers (formato de tamaños)
-└── icons/              # SVG de los 4 estados del icono
+├── app.py              # tray icon, menu, state, polling
+├── panel.py            # control panel (left click)
+├── ollama_api.py       # Ollama API HTTP client + systemd control
+├── settings_dialog.py  # settings dialog (⚙)
+├── catalog.py          # curated model list for quick pulls
+├── config.py           # loads/saves ~/.config/ollama-toolbox/config.json
+├── util.py             # helpers (size formatting)
+└── icons/              # SVGs for the 4 icon states
 ```
 
 ## Pull requests
 
-1. Hacé branch desde `main`.
-2. Un PR por tema. Es más fácil revisar tres PRs chicos que uno grande.
-3. Si tocás comportamiento de la UI, contá en qué escritorio lo probaste — no
-   hay CI que pueda verificar eso por nosotros.
-4. Si tocás `ollama_api.py` o `util.py`, sumá o actualizá un test.
-5. Que `python3 -m pytest` pase antes de abrir el PR.
+1. Branch off `main`.
+2. One PR per topic. Three small PRs are easier to review than one big one.
+3. If you change UI behavior, say which desktop you tested it on — no CI can
+   verify that for us.
+4. If you touch `ollama_api.py` or `util.py`, add or update a test.
+5. Make sure `python3 -m pytest` passes before opening the PR.
 
-## Probar en otros escritorios
+## Testing on other desktops
 
-Esto es especialmente valioso y no requiere escribir código. El proyecto se
-desarrolló en KDE Plasma (Wayland). Si lo corrés en GNOME, XFCE, Cinnamon o
-cualquier otro, abrí un issue contando si el icono aparece, si el panel se
-posiciona bien y si las notificaciones funcionan — aunque todo ande perfecto.
+This is especially valuable and requires no coding. The project was developed on
+KDE Plasma (Wayland). If you run it on GNOME, XFCE, Cinnamon or anything else,
+open an issue saying whether the icon shows up, whether the panel positions
+correctly and whether notifications work — even if everything runs perfectly.
 
-## Licencia
+## License
 
-Al contribuir aceptás que tu aporte se publique bajo la [licencia MIT](LICENSE)
-del proyecto.
+By contributing you agree that your contribution is published under the
+project's [MIT license](LICENSE).
