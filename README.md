@@ -89,9 +89,9 @@ or by choosing "Use" on a model in the list):
 
 ```json
 {
-  "model": "qwen2.5-coder:7b",
+  "model": "qwen3.5:4b",
   "host": "http://127.0.0.1:11434",
-  "service_scope": "user",
+  "service_scope": "system",
   "service_name": "ollama.service",
   "poll_interval_seconds": 4,
   "terminal_command": "konsole -e",
@@ -100,11 +100,11 @@ or by choosing "Use" on a model in the list):
 ```
 
 - `service_scope`: how the `ollama serve` process is managed.
-  - `"user"` — `systemctl --user start/stop <service_name>` (Ollama's official
-    Linux installer creates a **system** service, not a user one; keep this value
-    only if you set yours up as a user service with `systemctl --user`).
+  - `"user"` — `systemctl --user start/stop <service_name>` (keep this value only
+    if you set yours up as a user service with `systemctl --user`).
   - `"system"` — uses `pkexec systemctl start/stop <service_name>` (prompts for
-    your password graphically) for a system service.
+    your password graphically) for a system service. This is the default, since
+    Ollama's official Linux installer creates a **system** service.
   - `"none"` — the app never touches the server, it only loads/unloads the model
     through the API (useful if you already run it some other way, e.g. `ollama
     serve` by hand).

@@ -61,4 +61,4 @@ echo
 echo "Installation complete."
 echo "  Run now:          ollama-toolbox &"
 echo "  Config:           ~/.config/ollama-toolbox/config.json"
-echo "  Default model:    qwen2.5-coder:7b (change it from the icon menu)"
+echo "  Default model:    qwen3.5:4b (change it from the icon menu)"

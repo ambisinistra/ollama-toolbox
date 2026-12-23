@@ -7,12 +7,12 @@ CONFIG_FILE = CONFIG_DIR / "config.json"
 
 DEFAULTS = {
     # Model this icon turns on/off. Change it from the "Change model..." menu.
-    "model": "qwen2.5-coder:7b",
+    "model": "qwen3.5:4b",
     "host": "http://127.0.0.1:11434",
     # "user"   -> systemctl --user start/stop <service_name>
     # "system" -> pkexec systemctl start/stop <service_name> (prompts for password graphically)
     # "none"   -> don't manage the server, only load/unload the model via the API
-    "service_scope": "user",
+    "service_scope": "system",
     "service_name": "ollama.service",
     "poll_interval_seconds": 4,
     "terminal_command": "konsole -e",
