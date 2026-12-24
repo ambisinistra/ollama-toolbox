@@ -111,6 +111,7 @@ or by choosing "Use" on a model in the list):
   "keep_alive_seconds": -1,
   "agentmemory_enabled": true,
   "agentmemory_url": "http://127.0.0.1:3111",
+  "agentmemory_secret_file": "",
   "agentmemory_refresh_seconds": 15,
   "agentmemory_timeout_seconds": 2
 }
@@ -135,13 +136,17 @@ or by choosing "Use" on a model in the list):
   off the app never contacts the agentmemory port.
 - `agentmemory_url`: where to ask. It defaults to agentmemory's own local REST
   port and is only ever contacted over loopback.
+- `agentmemory_secret_file`: path to the file holding the bearer token; empty
+  means `~/.agentmemory/secret`. Set it when agentmemory runs as another user,
+  so the tray process (running as you) can read the token.
 - `agentmemory_refresh_seconds` / `agentmemory_timeout_seconds`: how often the
   queue is re-read while the panel is open, and how long a single read may take
   before the section gives up and reports itself unavailable.
-- There is deliberately **no** setting for the API token: it is read from
-  `~/.agentmemory/secret` on each refresh, so it never lands in `config.json`,
-  in a screenshot or in the panel's text. An older `config.json` without any of
-  these keys keeps working — missing keys fall back to the defaults above.
+- There is deliberately **no** setting for the API token itself: only its path is
+  stored, and the token is read from that file on each refresh, so it never
+  lands in `config.json`, in a screenshot or in the panel's text. An older
+  `config.json` without any of these keys keeps working — missing keys fall back
+  to the defaults above.
 
 ## How it works
 

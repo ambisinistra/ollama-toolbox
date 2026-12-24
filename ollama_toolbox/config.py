@@ -50,6 +50,12 @@ def load_config():
                 cfg.update(json.load(f))
         except (json.JSONDecodeError, OSError):
             pass
+    else:
+        # First run: materialise the defaults so the file can be edited.
+        try:
+            save_config(cfg)
+        except OSError:
+            pass
     return cfg
 
 

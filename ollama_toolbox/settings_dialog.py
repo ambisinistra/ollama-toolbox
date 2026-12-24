@@ -72,6 +72,14 @@ def open_settings_dialog(parent, cfg):
     agentmemory_edit.setToolTip("Address of the agentmemory REST API (its token is read from disk).")
     form.addRow("Agentmemory API:", agentmemory_edit)
 
+    agentmemory_secret_edit = QLineEdit(str(cfg.get("agentmemory_secret_file") or ""))
+    agentmemory_secret_edit.setPlaceholderText("~/.agentmemory/secret")
+    agentmemory_secret_edit.setToolTip(
+        "File holding the agentmemory bearer token; leave empty to use\n"
+        "~/.agentmemory/secret. Only the path is stored, never the token."
+    )
+    form.addRow("Agentmemory token file:", agentmemory_secret_edit)
+
     agentmemory_spin = QSpinBox()
     agentmemory_spin.setRange(5, 600)
     agentmemory_spin.setSuffix(" s")
@@ -97,6 +105,7 @@ def open_settings_dialog(parent, cfg):
         cfg["keep_alive_seconds"] = keep_alive_spin.value()
         cfg["agentmemory_enabled"] = agentmemory_check.isChecked()
         cfg["agentmemory_url"] = agentmemory_edit.text().strip() or "http://127.0.0.1:3111"
+        cfg["agentmemory_secret_file"] = agentmemory_secret_edit.text().strip()
         cfg["agentmemory_refresh_seconds"] = agentmemory_spin.value()
         return True
     return False

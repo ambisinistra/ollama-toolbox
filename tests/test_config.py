@@ -22,6 +22,11 @@ class TestLoadConfig:
     def test_returns_defaults_without_file(self, tmp_config):
         assert config.load_config() == config.DEFAULTS
 
+    def test_first_run_creates_the_file_with_the_defaults(self, tmp_config):
+        config.load_config()
+        assert tmp_config.exists()
+        assert json.loads(tmp_config.read_text()) == config.DEFAULTS
+
     def test_file_overrides_only_present_keys(self, tmp_config):
         tmp_config.parent.mkdir(parents=True)
         tmp_config.write_text(json.dumps({"model": "other:1b"}))
