@@ -14,9 +14,10 @@ from PyQt6.QtWidgets import (
     QSystemTrayIcon,
 )
 
+from .agentmemory import summary_lines
 from .config import CONFIG_FILE, load_config, save_config
 from .ollama_api import OllamaClient, ServiceManager
-from .panel import TrayPanel
+from .panel import AgentmemoryWorker, TrayPanel
 
 ICON_DIR = Path(__file__).resolve().parent / "icons"
 
@@ -62,6 +63,11 @@ class OllamaToolbox(QSystemTrayIcon):
         self.state = STATE_STOPPED
         self._workers = []
         self._pending_since = None
+        self._am_stats = None
+        self._am_error = ""
+        self._am_fetched_at = None
+        self._am_worker = None
+        self._am_workers = []
 
         self.icons = {
             STATE_STOPPED: QIcon(str(ICON_DIR / "ollama-toolbox-off.svg")),
@@ -90,6 +96,7 @@ class OllamaToolbox(QSystemTrayIcon):
 
     def _build_menu(self):
         self.menu = QMenu()
+        self.menu.aboutToShow.connect(self._on_menu_show)
 
         self.status_action = QAction("Checking status...")
         self.status_action.setEnabled(False)
@@ -100,6 +107,20 @@ class OllamaToolbox(QSystemTrayIcon):
         open_panel_action.triggered.connect(self.show_panel)
         self.menu.addAction(open_panel_action)
         self.menu.addSeparator()
+
+        self.agentmemory_header_action = QAction("Agentmemory compression", self.menu)
+        self.agentmemory_header_action.setEnabled(False)
+        self.agentmemory_header_action.setVisible(False)
+        self.menu.addAction(self.agentmemory_header_action)
+        self.agentmemory_actions = []
+        for _ in range(4):
+            action = QAction("", self.menu)
+            action.setEnabled(False)
+            action.setVisible(False)
+            self.menu.addAction(action)
+            self.agentmemory_actions.append(action)
+        self.agentmemory_separator = self.menu.addSeparator()
+        self.agentmemory_separator.setVisible(False)
 
         self.toggle_action = QAction("Turn on model")
         self.toggle_action.triggered.connect(self.toggle_model)
@@ -151,10 +172,76 @@ class OllamaToolbox(QSystemTrayIcon):
             pos = QCursor.pos()
         self.panel.popup_near(pos)
 
+    # -- Agentmemory queue in the main menu ----------------------------------
+
+    def _on_menu_show(self):
+        self._render_agentmemory_menu()
+        if not self.cfg.get("agentmemory_enabled", True):
+            return
+        if self._am_worker is not None and self._am_worker.isRunning():
+            return
+        if self._am_cache_fresh():
+            return
+        self._refresh_agentmemory()
+
+    def _am_cache_fresh(self):
+        if self._am_fetched_at is None:
+            return False
+        try:
+            ttl = float(self.cfg.get("agentmemory_refresh_seconds", 15))
+        except (TypeError, ValueError):
+            ttl = 15.0
+        return (time.monotonic() - self._am_fetched_at) < max(2.0, ttl)
+
+    def _refresh_agentmemory(self):
+        worker = AgentmemoryWorker(dict(self.cfg))
+        worker.done.connect(self._on_agentmemory_done)
+        self._am_worker = worker
+        worker.start()
+        self._am_workers.append(worker)
+        self._am_workers = [w for w in self._am_workers if w.isRunning()]
+
+    def _on_agentmemory_done(self, stats, error):
+        self._am_worker = None
+        self._am_fetched_at = time.monotonic()
+        if stats is None:
+            self._am_stats = None
+            flat = " ".join(str(error or "").split())
+            self._am_error = (flat[:140] + "...") if len(flat) > 140 else flat
+            self._am_error = self._am_error or "agentmemory did not respond"
+        else:
+            self._am_stats = stats
+            self._am_error = ""
+        self._render_agentmemory_menu()
+
+    def _render_agentmemory_menu(self):
+        enabled = bool(self.cfg.get("agentmemory_enabled", True))
+        if not enabled:
+            lines = []
+        elif self._am_error:
+            lines = ["Agentmemory unavailable", self._am_error]
+        elif self._am_stats is not None:
+            lines = summary_lines(self._am_stats)
+        else:
+            lines = ["Checking the agentmemory queue..."]
+
+        self.agentmemory_header_action.setVisible(bool(lines))
+        self.agentmemory_separator.setVisible(bool(lines))
+        for i, action in enumerate(self.agentmemory_actions):
+            if i < len(lines):
+                action.setText(lines[i])
+                action.setVisible(True)
+            else:
+                action.setVisible(False)
+
     def reload_config(self):
         self.client = OllamaClient(self.cfg["host"])
         self.service = ServiceManager(self.cfg["service_name"], self.cfg["service_scope"])
         self.timer.setInterval(int(self.cfg["poll_interval_seconds"]) * 1000)
+        # The URL, token or interval may have changed: drop the cached queue view.
+        self._am_stats = None
+        self._am_error = ""
+        self._am_fetched_at = None
         self.poll()
 
     def set_state(self, state, extra=""):
