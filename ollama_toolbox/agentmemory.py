@@ -42,6 +42,12 @@ _DATE_FORMATS = (
     "%Y-%m-%d %H:%M:%S",
 )
 
+# Feature flag that controls LLM observation compression.
+COMPRESSION_FLAG = "AGENTMEMORY_AUTO_COMPRESS"
+
+# Keys whose presence means a payload is data, not a server-side error report.
+_PAYLOAD_KEYS = ("observations", "sessions", "items", "flags", "enabled")
+
 # Reason keys as agentmemory spells them -> shorter labels for the panel.
 ERROR_LABELS = {
     "compression_timeout": "timeout",
@@ -263,7 +269,7 @@ def resolve_cutoff(cfg, runner=_run, proc_stat_path="/proc/stat"):
 
 
 class AgentmemoryClient:
-    """Small read-only client for the agentmemory REST API."""
+    """Small client for the agentmemory REST API."""
 
     def __init__(self, base_url, token, timeout=2.0, opener=None):
         self.base_url = (base_url or "").rstrip("/")
@@ -272,10 +278,21 @@ class AgentmemoryClient:
         self._opener = opener or urllib.request.urlopen
 
     def get_json(self, path, params=None):
+        return self._request("GET", path, params=params)
+
+    def post_json(self, path, payload):
+        return self._request("POST", path, payload=payload)
+
+    def _request(self, method, path, params=None, payload=None):
         url = f"{self.base_url}{path}"
         if params:
             url += "?" + urllib.parse.urlencode(params)
-        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {self._token}"})
+        headers = {"Authorization": f"Bearer {self._token}"}
+        data = None
+        if payload is not None:
+            data = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
             with self._opener(req, timeout=self.timeout) as resp:
                 body = resp.read()
@@ -289,12 +306,26 @@ class AgentmemoryClient:
             raise AgentmemoryError("agentmemory returned something that is not JSON")
         if not isinstance(data, dict):
             raise AgentmemoryError("agentmemory returned an unexpected payload")
-        if "error" in data and not any(k in data for k in ("observations", "sessions", "items")):
+        if "error" in data and not any(k in data for k in _PAYLOAD_KEYS):
             message = data.get("error")
             if isinstance(message, dict):
                 message = message.get("message") or "error"
             raise AgentmemoryError(f"agentmemory error: {message}")
         return data
+
+    def config_flags(self):
+        return self.get_json("/agentmemory/config/flags")
+
+    def set_compression_enabled(self, enabled):
+        """Flips AGENTMEMORY_AUTO_COMPRESS through the REST override endpoint.
+
+        Returns the state agentmemory confirmed in its reply.
+        """
+        data = self.post_json("/agentmemory/compression/enabled", {"enabled": bool(enabled)})
+        state = data.get("enabled")
+        if not isinstance(state, bool):
+            raise AgentmemoryError("agentmemory did not confirm the compression state")
+        return state
 
     def iter_sessions(self, page_size=100, max_pages=20):
         """Yields session objects, following nextCursor until exhausted or capped."""
@@ -531,18 +562,36 @@ def summary_lines(stats):
     return lines
 
 
-def fetch_queue_stats(cfg, runner=_run, secret_file=None, proc_stat_path="/proc/stat", opener=None):
-    """End-to-end read for one panel refresh. Raises AgentmemoryError on failure."""
-    if not cfg.get("agentmemory_enabled", True):
-        raise AgentmemoryError("Agentmemory section is disabled in settings.")
+def compression_enabled_from_flags(data):
+    """The AGENTMEMORY_AUTO_COMPRESS boolean out of a /agentmemory/config/flags reply."""
+    flags = data.get("flags") if isinstance(data, dict) else None
+    if not isinstance(flags, list):
+        raise AgentmemoryError("agentmemory did not report any configuration flags")
+    for flag in flags:
+        if isinstance(flag, dict) and flag.get("key") == COMPRESSION_FLAG:
+            enabled = flag.get("enabled")
+            if not isinstance(enabled, bool):
+                raise AgentmemoryError("agentmemory reported an invalid state for the compression flag")
+            return enabled
+    raise AgentmemoryError(f"agentmemory does not expose the {COMPRESSION_FLAG} flag")
+
+
+def _client_from_cfg(cfg, secret_file=None, opener=None):
     token = read_token(secret_file or cfg.get("agentmemory_secret_file"))
-    cutoff, source = resolve_cutoff(cfg, runner=runner, proc_stat_path=proc_stat_path)
-    client = AgentmemoryClient(
+    return AgentmemoryClient(
         cfg.get("agentmemory_url") or "http://127.0.0.1:3111",
         token,
         timeout=float(cfg.get("agentmemory_timeout_seconds", 2)),
         opener=opener,
     )
+
+
+def fetch_queue_stats(cfg, runner=_run, secret_file=None, proc_stat_path="/proc/stat", opener=None):
+    """End-to-end read for one panel refresh. Raises AgentmemoryError on failure."""
+    if not cfg.get("agentmemory_enabled", True):
+        raise AgentmemoryError("Agentmemory section is disabled in settings.")
+    cutoff, source = resolve_cutoff(cfg, runner=runner, proc_stat_path=proc_stat_path)
+    client = _client_from_cfg(cfg, secret_file=secret_file, opener=opener)
     stats = collect_queue_stats(
         client,
         cutoff=cutoff,
@@ -551,3 +600,25 @@ def fetch_queue_stats(cfg, runner=_run, secret_file=None, proc_stat_path="/proc/
     )
     stats.cutoff_source = source
     return stats
+
+
+def fetch_compression_enabled(cfg, secret_file=None, opener=None):
+    """Reads whether LLM compression is currently switched on. Raises AgentmemoryError."""
+    if not cfg.get("agentmemory_enabled", True):
+        raise AgentmemoryError("Agentmemory section is disabled in settings.")
+    client = _client_from_cfg(cfg, secret_file=secret_file, opener=opener)
+    return compression_enabled_from_flags(client.config_flags())
+
+
+def set_compression_enabled(cfg, enabled, secret_file=None, opener=None):
+    """Switches LLM compression on or off; returns the confirmed state.
+
+    Takes effect immediately in agentmemory, no restart needed. Raises
+    AgentmemoryError on any failure, with a message safe to display.
+    """
+    if not cfg.get("agentmemory_enabled", True):
+        raise AgentmemoryError("Agentmemory section is disabled in settings.")
+    if not isinstance(enabled, bool):
+        raise AgentmemoryError("Compression toggle needs a true/false state")
+    client = _client_from_cfg(cfg, secret_file=secret_file, opener=opener)
+    return client.set_compression_enabled(enabled)

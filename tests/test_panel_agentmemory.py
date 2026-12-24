@@ -17,7 +17,7 @@ from PyQt6.QtCore import QObject, pyqtSignal  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from ollama_toolbox import panel as panel_module  # noqa: E402
-from ollama_toolbox.agentmemory import QueueStats, parse_timestamp  # noqa: E402
+from ollama_toolbox.agentmemory import AgentmemoryError, QueueStats, parse_timestamp  # noqa: E402
 from ollama_toolbox.config import DEFAULTS  # noqa: E402
 
 
@@ -48,7 +48,7 @@ class FakeTray:
 class SyncWorker(QObject):
     """Stands in for AgentmemoryWorker and answers before start() returns."""
 
-    done = pyqtSignal(object, str)
+    done = pyqtSignal(object, object, str)
 
     def __init__(self, cfg):
         super().__init__()
@@ -58,12 +58,45 @@ class SyncWorker(QObject):
     def start(self):
         self.started += 1
         try:
-            self.done.emit(panel_module.fetch_queue_stats(self.cfg), "")
+            stats = panel_module.fetch_queue_stats(self.cfg)
         except Exception as exc:  # noqa: BLE001 - mirrors the real worker
-            self.done.emit(None, str(exc))
+            self.done.emit(None, None, str(exc))
+            return
+        try:
+            enabled = panel_module.fetch_compression_enabled(self.cfg)
+        except Exception:  # noqa: BLE001 - mirrors the real worker
+            enabled = None
+        self.done.emit(stats, enabled, "")
 
     def isRunning(self):
         return False
+
+
+class SyncToggleWorker(QObject):
+    """Stands in for CompressionToggleWorker and answers synchronously."""
+
+    done = pyqtSignal(bool, object, str)
+
+    def __init__(self, cfg, enabled):
+        super().__init__()
+        self.cfg = cfg
+        self.enabled = enabled
+
+    def start(self):
+        try:
+            state = panel_module.set_compression_enabled(self.cfg, self.enabled)
+            self.done.emit(True, state, "")
+        except Exception as exc:  # noqa: BLE001 - mirrors the real worker
+            self.done.emit(False, None, str(exc))
+
+    def isRunning(self):
+        return False
+
+
+@pytest.fixture(autouse=True)
+def compression_flag(monkeypatch):
+    """Every refresh sees compression as on unless a test says otherwise."""
+    monkeypatch.setattr(panel_module, "fetch_compression_enabled", lambda cfg: True)
 
 
 @pytest.fixture
@@ -218,9 +251,23 @@ class TestAgentmemoryWorker:
         monkeypatch.setattr(panel_module, "fetch_queue_stats", lambda cfg: stats)
         received = []
         worker = panel_module.AgentmemoryWorker(dict(DEFAULTS))
-        worker.done.connect(lambda s, e: received.append((s, e)))
+        worker.done.connect(lambda s, e, err: received.append((s, e, err)))
         worker.run()  # run() directly: no thread, so the result is immediate
-        assert received == [(stats, "")]
+        assert received == [(stats, True, "")]
+
+    def test_a_flag_failure_leaves_the_counts_and_the_toggle_unknown(self, qapp, monkeypatch):
+        stats = QueueStats(pending=3)
+
+        def boom(cfg):
+            raise ValueError("no flag")
+
+        monkeypatch.setattr(panel_module, "fetch_queue_stats", lambda cfg: stats)
+        monkeypatch.setattr(panel_module, "fetch_compression_enabled", boom)
+        received = []
+        worker = panel_module.AgentmemoryWorker(dict(DEFAULTS))
+        worker.done.connect(lambda s, e, err: received.append((s, e, err)))
+        worker.run()
+        assert received == [(stats, None, "")]
 
     def test_the_real_worker_turns_any_failure_into_a_message(self, qapp, monkeypatch):
         def boom(cfg):
@@ -229,9 +276,9 @@ class TestAgentmemoryWorker:
         monkeypatch.setattr(panel_module, "fetch_queue_stats", boom)
         received = []
         worker = panel_module.AgentmemoryWorker(dict(DEFAULTS))
-        worker.done.connect(lambda s, e: received.append((s, e)))
+        worker.done.connect(lambda s, e, err: received.append((s, e, err)))
         worker.run()
-        assert received == [(None, "no token")]
+        assert received == [(None, None, "no token")]
 
     def test_it_is_handed_a_copy_of_the_configuration(self, qapp, monkeypatch):
         # The thread must not see (or cause) changes to the live config.
@@ -245,7 +292,7 @@ class TestAgentmemoryWorker:
             class Once(SyncWorker):
                 def start(self):
                     capture(self.cfg)
-                    self.done.emit(QueueStats(), "")
+                    self.done.emit(QueueStats(), True, "")
 
             return Once(cfg)
 
@@ -256,3 +303,151 @@ class TestAgentmemoryWorker:
         assert seen["cfg"]["model"] == "original:7b"
         seen["cfg"]["model"] = "mutated-inside-thread"
         assert tray_panel.tray.cfg["model"] == "original:7b"
+
+
+class TestCompressionToggleWorker:
+    def test_it_reports_the_confirmed_state(self, qapp, monkeypatch):
+        monkeypatch.setattr(panel_module, "set_compression_enabled", lambda cfg, enabled: False)
+        received = []
+        worker = panel_module.CompressionToggleWorker(dict(DEFAULTS), True)
+        worker.done.connect(lambda ok, state, err: received.append((ok, state, err)))
+        worker.run()
+        assert received == [(True, False, "")]
+
+    def test_it_reports_failures_as_messages(self, qapp, monkeypatch):
+        def boom(cfg, enabled):
+            raise ValueError("agentmemory replied HTTP 500")
+
+        monkeypatch.setattr(panel_module, "set_compression_enabled", boom)
+        received = []
+        worker = panel_module.CompressionToggleWorker(dict(DEFAULTS), False)
+        worker.done.connect(lambda ok, state, err: received.append((ok, state, err)))
+        worker.run()
+        assert received == [(False, None, "agentmemory replied HTTP 500")]
+
+
+class TestCompressionToggleInPanel:
+    def panel(self, qapp, **cfg):
+        return panel_module.TrayPanel(FakeTray(**cfg))
+
+    def fake_server(self, monkeypatch, enabled=True):
+        state = {"enabled": enabled, "sets": []}
+        monkeypatch.setattr(panel_module, "fetch_compression_enabled", lambda cfg: state["enabled"])
+        monkeypatch.setattr(panel_module, "fetch_queue_stats", lambda cfg: QueueStats())
+
+        def apply(cfg, wanted):
+            state["sets"].append(wanted)
+            state["enabled"] = wanted
+            return wanted
+
+        monkeypatch.setattr(panel_module, "set_compression_enabled", apply)
+        monkeypatch.setattr(panel_module, "CompressionToggleWorker", SyncToggleWorker)
+        return state
+
+    def test_the_checkbox_reflects_the_flag_state(self, qapp, workers, monkeypatch):
+        state = self.fake_server(monkeypatch, enabled=True)
+        tray_panel = self.panel(qapp)
+        tray_panel.refresh_agentmemory()
+        assert tray_panel.agentmemory_toggle.isHidden() is False
+        assert tray_panel.agentmemory_toggle.isChecked() is True
+
+        state["enabled"] = False
+        tray_panel.refresh_agentmemory(force=True)
+        assert tray_panel.agentmemory_toggle.isChecked() is False
+
+    def test_the_checkbox_is_hidden_when_agentmemory_is_disabled(self, qapp, workers):
+        tray_panel = self.panel(qapp, agentmemory_enabled=False)
+        tray_panel.refresh_agentmemory()
+        assert tray_panel.agentmemory_toggle.isHidden()
+
+    def test_the_checkbox_is_hidden_when_agentmemory_is_unavailable(self, qapp, workers, monkeypatch):
+        def boom(cfg):
+            raise ConnectionError("agentmemory is not reachable")
+
+        monkeypatch.setattr(panel_module, "fetch_queue_stats", boom)
+        tray_panel = self.panel(qapp)
+        tray_panel.refresh_agentmemory()
+        assert tray_panel.agentmemory_toggle.isHidden()
+
+    def test_an_unknown_flag_hides_only_the_toggle(self, qapp, workers, monkeypatch):
+        def boom(cfg):
+            raise ValueError("no flag")
+
+        monkeypatch.setattr(panel_module, "fetch_compression_enabled", boom)
+        monkeypatch.setattr(panel_module, "fetch_queue_stats", lambda cfg: QueueStats(pending=2))
+        tray_panel = self.panel(qapp)
+        tray_panel.refresh_agentmemory()
+        assert tray_panel.agentmemory_toggle.isHidden()
+        assert tray_panel.agentmemory_lbl.isHidden() is False
+
+    def test_clicking_the_checkbox_switches_compression_and_refreshes_the_queue(
+        self, qapp, workers, monkeypatch
+    ):
+        state = self.fake_server(monkeypatch, enabled=True)
+        tray_panel = self.panel(qapp)
+        tray_panel.refresh_agentmemory()
+        assert len(workers) == 1
+
+        tray_panel.agentmemory_toggle.click()
+
+        assert state["sets"] == [False]
+        assert state["enabled"] is False
+        assert tray_panel.agentmemory_toggle.isChecked() is False
+        assert tray_panel.agentmemory_toggle.isEnabled() is True
+        assert len(workers) == 2  # the queue was re-read right away
+        assert tray_panel._am_compression is False
+
+    def test_the_checkbox_is_blocked_while_the_request_is_in_flight(self, qapp, workers, monkeypatch):
+        state = self.fake_server(monkeypatch, enabled=True)
+        started = []
+
+        class BusyToggle(QObject):
+            done = pyqtSignal(bool, object, str)
+
+            def __init__(self, cfg, enabled):
+                super().__init__()
+                self.cfg = cfg
+                self.enabled = enabled
+                started.append(self)
+
+            def start(self):
+                pass  # answers later
+
+            def isRunning(self):
+                return True
+
+        monkeypatch.setattr(panel_module, "CompressionToggleWorker", BusyToggle)
+        tray_panel = self.panel(qapp)
+        tray_panel.refresh_agentmemory()
+        tray_panel.agentmemory_toggle.click()
+
+        assert len(started) == 1
+        assert tray_panel.agentmemory_toggle.isEnabled() is False
+        tray_panel.agentmemory_toggle.click()  # disabled: must not start a second request
+        assert len(started) == 1
+
+        state["enabled"] = False
+        started[0].done.emit(True, False, "")
+        assert tray_panel.agentmemory_toggle.isEnabled() is True
+        assert tray_panel.agentmemory_toggle.isChecked() is False
+
+    def test_a_failure_restores_the_checkbox_and_warns_without_breaking_the_panel(
+        self, qapp, workers, monkeypatch
+    ):
+        self.fake_server(monkeypatch, enabled=True)
+
+        def boom(cfg, enabled):
+            raise AgentmemoryError("agentmemory replied HTTP 500")
+
+        monkeypatch.setattr(panel_module, "set_compression_enabled", boom)
+        tray_panel = self.panel(qapp)
+        tray_panel.refresh_agentmemory()
+        tray_panel.agentmemory_toggle.click()
+
+        assert tray_panel._am_compression is True
+        assert tray_panel.agentmemory_toggle.isChecked() is True
+        assert tray_panel.agentmemory_toggle.isEnabled() is True
+        warnings = [m[0] for m in tray_panel.tray.messages]
+        assert any("HTTP 500" in message for message in warnings)
+        assert "Agentmemory unavailable" not in tray_panel.agentmemory_lbl.text()
+        assert tray_panel.toggle_btn.isEnabled()

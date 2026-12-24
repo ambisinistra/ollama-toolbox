@@ -52,7 +52,13 @@ Left-clicking opens a floating, always-on-top panel with:
   the bearer token is read from `~/.agentmemory/secret` at call time, is never
   written to the config and never appears on screen. When the server is
   unreachable the section says "Agentmemory unavailable" and the rest of the
-  panel keeps working.
+  panel keeps working. A **LLM compression** checkbox (also in the tray menu)
+  shows and switches `AGENTMEMORY_AUTO_COMPRESS` through agentmemory's REST
+  API: unchecking pauses LLM compression of new observations right away — no
+  restart of agentmemory is needed — while session summaries, the graph and
+  consolidation keep running, and checking it again wakes the queue back up.
+  The choice persists across agentmemory restarts. The toggle is hidden when
+  agentmemory is unreachable and disabled while its state is unknown.
 - **⚙ (top right)** — settings: API host, how the service is managed, terminal
   command, refresh interval, and the agentmemory section (on/off, its API address
   and how often it is polled).
@@ -172,6 +178,15 @@ or by choosing "Use" on a model in the list):
   time. `GET /agentmemory/compression` adds the "N running" figure, since it is the
   only endpoint exposing `inFlight`. The read runs on its own slower timer and in a
   worker thread, so a slow or dead agentmemory never freezes the panel.
+- **Agentmemory compression toggle**: the current state is read from
+  `GET /agentmemory/config/flags` (the `AGENTMEMORY_AUTO_COMPRESS` entry) and
+  switched with `POST /agentmemory/compression/enabled` carrying
+  `{"enabled": true|false}`. Both go over the same loopback REST API with the
+  same bearer token, and the request runs in a worker thread with the toggle
+  locked until it answers. Disabling takes effect immediately without
+  restarting agentmemory: new observations use synthetic compression and the
+  `pending`/`failed` retries stop, while session summaries, the graph and
+  consolidation continue as before. Enabling resumes the queue.
 
 All the network logic lives in
 [`ollama_toolbox/ollama_api.py`](ollama_toolbox/ollama_api.py) and

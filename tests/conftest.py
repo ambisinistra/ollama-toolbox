@@ -82,11 +82,22 @@ class FakeAgentmemory:
 
     MAX_COMPRESSION_LIMIT = 100  # the real endpoint answers 400 above this
 
-    def __init__(self, sessions=None, observations=None, compression=None, errors=None):
+    def __init__(
+        self,
+        sessions=None,
+        observations=None,
+        compression=None,
+        errors=None,
+        flags=None,
+        compression_enabled=True,
+    ):
         self.sessions = sessions or []
         self.observations = observations or {}
         self.compression = compression or {}
         self.errors = errors or {}
+        if flags is None:
+            flags = [{"key": "AGENTMEMORY_AUTO_COMPRESS", "enabled": bool(compression_enabled)}]
+        self.flags = flags
         self.calls = []
 
     def __call__(self, req, timeout=None):
@@ -94,13 +105,41 @@ class FakeAgentmemory:
         parsed = urllib.parse.urlsplit(url)
         params = {k: v[0] for k, v in urllib.parse.parse_qs(parsed.query).items()}
         auth = None if isinstance(req, str) else req.get_header("Authorization")
-        self.calls.append({"url": url, "path": parsed.path, "params": params, "auth": auth, "timeout": timeout})
+        method = "GET" if isinstance(req, str) else req.get_method()
+        body = None
+        if not isinstance(req, str) and req.data:
+            body = json.loads(req.data.decode("utf-8"))
+        self.calls.append(
+            {
+                "url": url,
+                "path": parsed.path,
+                "params": params,
+                "auth": auth,
+                "timeout": timeout,
+                "method": method,
+                "body": body,
+            }
+        )
 
         for fragment, failure in self.errors.items():
             if fragment in parsed.path:
                 if isinstance(failure, Exception):
                     raise failure
                 return FakeResponse(failure)
+
+        if parsed.path == "/agentmemory/config/flags":
+            return FakeResponse({"flags": self.flags})
+
+        if parsed.path == "/agentmemory/compression/enabled":
+            if method != "POST":
+                raise urllib.error.HTTPError(url, 405, "Method Not Allowed", None, None)
+            enabled = body.get("enabled") if isinstance(body, dict) else None
+            if not isinstance(enabled, bool):
+                raise urllib.error.HTTPError(url, 400, "Bad Request", None, None)
+            for flag in self.flags:
+                if isinstance(flag, dict) and flag.get("key") == "AGENTMEMORY_AUTO_COMPRESS":
+                    flag["enabled"] = enabled
+            return FakeResponse({"enabled": enabled, "flag": "AGENTMEMORY_AUTO_COMPRESS"})
 
         if parsed.path == "/agentmemory/sessions":
             return self._page(self.sessions, params, "sessions")

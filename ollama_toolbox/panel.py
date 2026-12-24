@@ -4,6 +4,7 @@ from PyQt6.QtCore import QEvent, QPoint, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -15,7 +16,12 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from .agentmemory import fetch_queue_stats, summary_lines
+from .agentmemory import (
+    fetch_compression_enabled,
+    fetch_queue_stats,
+    set_compression_enabled,
+    summary_lines,
+)
 from .catalog import CATALOG
 from .config import save_config
 from .util import human_size, memory_summary
@@ -69,13 +75,14 @@ class SimpleWorker(QThread):
 
 
 class AgentmemoryWorker(QThread):
-    """Reads the compression queue off the UI thread.
+    """Reads the compression queue and the LLM-compression flag off the UI thread.
 
-    Emits (stats, error); exactly one of the two is meaningful. A failure here
-    only degrades this section, it never reaches the model list or the toggle.
+    Emits (stats, compression_enabled, error). A queue failure reports error and
+    drops the section to "unavailable"; the flag alone failing only leaves the
+    compression toggle unknown, the queue is still shown.
     """
 
-    done = pyqtSignal(object, str)
+    done = pyqtSignal(object, object, str)
 
     def __init__(self, cfg):
         super().__init__()
@@ -83,9 +90,33 @@ class AgentmemoryWorker(QThread):
 
     def run(self):
         try:
-            self.done.emit(fetch_queue_stats(self.cfg), "")
+            stats = fetch_queue_stats(self.cfg)
         except Exception as exc:  # noqa: BLE001 - shown as "unavailable" in the panel
-            self.done.emit(None, str(exc))
+            self.done.emit(None, None, str(exc))
+            return
+        try:
+            enabled = fetch_compression_enabled(self.cfg)
+        except Exception:  # noqa: BLE001 - toggle stays disabled, counts stay visible
+            enabled = None
+        self.done.emit(stats, enabled, "")
+
+
+class CompressionToggleWorker(QThread):
+    """Switches AGENTMEMORY_AUTO_COMPRESS off the UI thread."""
+
+    done = pyqtSignal(bool, object, str)
+
+    def __init__(self, cfg, enabled):
+        super().__init__()
+        self.cfg = cfg
+        self.enabled = bool(enabled)
+
+    def run(self):
+        try:
+            state = set_compression_enabled(self.cfg, self.enabled)
+            self.done.emit(True, state, "")
+        except Exception as exc:  # noqa: BLE001 - reported to the user
+            self.done.emit(False, None, str(exc))
 
 
 class ModelRow(QWidget):
@@ -183,6 +214,9 @@ class TrayPanel(QWidget):
         self._am_stats = None
         self._am_error = ""
         self._am_fetched_at = None
+        self._am_compression = None
+        self._am_toggle_worker = None
+        self._am_toggle_busy = False
 
         self.setFixedWidth(self.WIDTH)
         self.setObjectName("TrayPanel")
@@ -284,6 +318,15 @@ class TrayPanel(QWidget):
         self.agentmemory_lbl.setWordWrap(True)
         self.agentmemory_lbl.setVisible(False)
         root.addWidget(self.agentmemory_lbl)
+
+        self.agentmemory_toggle = QCheckBox("LLM compression")
+        self.agentmemory_toggle.setToolTip(
+            "AGENTMEMORY_AUTO_COMPRESS: uncheck to pause LLM compression of new observations. "
+            "It takes effect immediately; session summaries, the graph and consolidation keep running."
+        )
+        self.agentmemory_toggle.setVisible(False)
+        self.agentmemory_toggle.clicked.connect(self._on_compression_toggled)
+        root.addWidget(self.agentmemory_toggle)
 
         footer = QHBoxLayout()
         footer.addStretch(1)
@@ -404,7 +447,9 @@ class TrayPanel(QWidget):
         if not cfg.get("agentmemory_enabled", True):
             self._am_stats = None
             self._am_error = ""
+            self._am_compression = None
             self.agentmemory_lbl.setVisible(False)
+            self.agentmemory_toggle.setVisible(False)
             self.agentmemory_header.setVisible(False)
             return
         self.agentmemory_header.setVisible(True)
@@ -436,15 +481,20 @@ class TrayPanel(QWidget):
             ttl = 15.0
         return (time.monotonic() - self._am_fetched_at) < max(2.0, ttl)
 
-    def _on_agentmemory_done(self, stats, error):
+    def _on_agentmemory_done(self, stats, compression_enabled, error):
         self._am_worker = None
         self._am_fetched_at = time.monotonic()
         if stats is None:
             self._am_stats = None
             self._am_error = self._one_line(error) or "agentmemory did not respond"
+            self._am_compression = None
         else:
             self._am_stats = stats
             self._am_error = ""
+            if not self._am_toggle_busy:
+                self._am_compression = (
+                    compression_enabled if isinstance(compression_enabled, bool) else None
+                )
         self._render_agentmemory()
 
     @staticmethod
@@ -460,11 +510,13 @@ class TrayPanel(QWidget):
                 "color: palette(mid); font-size: 90%; background: rgba(224,160,48,0.12); border-radius: 4px; padding: 3px 5px;"
             )
             self.agentmemory_lbl.setVisible(True)
+            self.agentmemory_toggle.setVisible(False)
             return
         stats = self._am_stats
         if stats is None:
             self.agentmemory_lbl.setVisible(False)
             self.agentmemory_header.setVisible(False)
+            self.agentmemory_toggle.setVisible(False)
             return
 
         self.agentmemory_lbl.setText("\n".join(summary_lines(stats)))
@@ -477,6 +529,45 @@ class TrayPanel(QWidget):
             color = "#3fb950"
         self.agentmemory_lbl.setStyleSheet(f"color: {color}; font-size: 90%;")
         self.agentmemory_lbl.setVisible(True)
+        self._render_compression_toggle()
+
+    def _render_compression_toggle(self):
+        known = isinstance(self._am_compression, bool)
+        self.agentmemory_toggle.setVisible(known)
+        if not known:
+            return
+        if not self._am_toggle_busy:
+            self.agentmemory_toggle.setChecked(self._am_compression)
+        self.agentmemory_toggle.setEnabled(not self._am_toggle_busy)
+
+    def _on_compression_toggled(self, checked):
+        if self._am_compression is None or self._am_toggle_busy:
+            # Stale or doubled click: put the box back to the state we know.
+            if isinstance(self._am_compression, bool) and not self._am_toggle_busy:
+                self.agentmemory_toggle.setChecked(self._am_compression)
+            return
+        self._am_toggle_busy = True
+        self._render_compression_toggle()
+
+        worker = CompressionToggleWorker(dict(self.tray.cfg), bool(checked))
+        worker.done.connect(self._on_compression_toggle_done)
+        self._am_toggle_worker = worker
+        worker.start()
+        self._bg_workers.append(worker)
+        self._bg_workers = [w for w in self._bg_workers if w.isRunning()]
+
+    def _on_compression_toggle_done(self, ok, enabled, error):
+        self._am_toggle_worker = None
+        self._am_toggle_busy = False
+        if ok:
+            self._am_compression = enabled if isinstance(enabled, bool) else None
+        else:
+            message = self._one_line(error) or "agentmemory did not confirm the change"
+            self.tray.notify_error(f"Could not switch LLM compression: {message}")
+        self._render_agentmemory()
+        if ok:
+            # Pausing wakes up or freezes the queue immediately: drop the cache.
+            self.refresh_agentmemory(force=True)
 
     def _update_memory_label(self, running):
         total, vram, count = memory_summary(running)
@@ -665,6 +756,7 @@ class TrayPanel(QWidget):
             self._am_stats = None
             self._am_error = ""
             self._am_fetched_at = None
+            self._am_compression = None
             self.refresh()
             self._configure_agentmemory_timer()
             self.refresh_agentmemory(force=True)

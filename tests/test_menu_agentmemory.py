@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from ollama_toolbox import app as app_module  # noqa: E402
 from ollama_toolbox import panel as panel_module  # noqa: E402
-from ollama_toolbox.agentmemory import QueueStats, parse_timestamp  # noqa: E402
+from ollama_toolbox.agentmemory import AgentmemoryError, QueueStats, parse_timestamp  # noqa: E402
 from ollama_toolbox.config import DEFAULTS  # noqa: E402
 
 
@@ -31,7 +31,7 @@ def qapp():
 class SyncWorker(QObject):
     """Stands in for AgentmemoryWorker and answers before start() returns."""
 
-    done = pyqtSignal(object, str)
+    done = pyqtSignal(object, object, str)
 
     def __init__(self, cfg):
         super().__init__()
@@ -39,9 +39,36 @@ class SyncWorker(QObject):
 
     def start(self):
         try:
-            self.done.emit(panel_module.fetch_queue_stats(self.cfg), "")
+            stats = panel_module.fetch_queue_stats(self.cfg)
         except Exception as exc:  # noqa: BLE001 - mirrors the real worker
-            self.done.emit(None, str(exc))
+            self.done.emit(None, None, str(exc))
+            return
+        try:
+            enabled = panel_module.fetch_compression_enabled(self.cfg)
+        except Exception:  # noqa: BLE001 - mirrors the real worker
+            enabled = None
+        self.done.emit(stats, enabled, "")
+
+    def isRunning(self):
+        return False
+
+
+class SyncToggleWorker(QObject):
+    """Stands in for CompressionToggleWorker and answers synchronously."""
+
+    done = pyqtSignal(bool, object, str)
+
+    def __init__(self, cfg, enabled):
+        super().__init__()
+        self.cfg = cfg
+        self.enabled = enabled
+
+    def start(self):
+        try:
+            state = panel_module.set_compression_enabled(self.cfg, self.enabled)
+            self.done.emit(True, state, "")
+        except Exception as exc:  # noqa: BLE001 - mirrors the real worker
+            self.done.emit(False, None, str(exc))
 
     def isRunning(self):
         return False
@@ -55,6 +82,8 @@ class MenuHarness:
     _refresh_agentmemory = app_module.OllamaToolbox._refresh_agentmemory
     _on_agentmemory_done = app_module.OllamaToolbox._on_agentmemory_done
     _render_agentmemory_menu = app_module.OllamaToolbox._render_agentmemory_menu
+    _on_compression_action = app_module.OllamaToolbox._on_compression_action
+    _on_compression_toggle_done = app_module.OllamaToolbox._on_compression_toggle_done
 
     def __init__(self, **cfg):
         self.cfg = dict(DEFAULTS, **cfg)
@@ -63,12 +92,28 @@ class MenuHarness:
         self._am_fetched_at = None
         self._am_worker = None
         self._am_workers = []
+        self._am_compression = None
+        self._am_toggle_busy = False
+        self._am_toggle_worker = None
+        self._am_toggle_workers = []
+        self.messages = []
         self.agentmemory_header_action = QAction("Agentmemory compression")
         self.agentmemory_separator = QAction()
         self.agentmemory_actions = [QAction("") for _ in range(4)]
+        self.agentmemory_compression_action = QAction("LLM compression")
+        self.agentmemory_compression_action.setCheckable(True)
 
     def visible_lines(self):
         return [a.text() for a in self.agentmemory_actions if not a.isHidden()]
+
+    def notify_error(self, message):
+        self.messages.append(message)
+
+
+@pytest.fixture(autouse=True)
+def compression_flag(monkeypatch):
+    """Every refresh sees compression as on unless a test says otherwise."""
+    monkeypatch.setattr(panel_module, "fetch_compression_enabled", lambda cfg: True)
 
 
 @pytest.fixture
@@ -123,6 +168,7 @@ class TestAgentmemoryInMainMenu:
         assert harness.visible_lines() == []
         assert harness.agentmemory_header_action.isHidden()
         assert harness.agentmemory_separator.isHidden()
+        assert harness.agentmemory_compression_action.isHidden()
         assert called == [] and workers == []
 
     def test_an_unreachable_server_degrades_to_one_line(self, qapp, workers, monkeypatch):
@@ -143,3 +189,117 @@ class TestAgentmemoryInMainMenu:
         assert len(workers) == 1
         harness._on_menu_show()
         assert len(workers) == 1
+
+
+class TestCompressionToggleInMainMenu:
+    def fake_server(self, monkeypatch, enabled=True):
+        state = {"enabled": enabled, "sets": []}
+        monkeypatch.setattr(panel_module, "fetch_queue_stats", lambda cfg: QueueStats())
+        monkeypatch.setattr(panel_module, "fetch_compression_enabled", lambda cfg: state["enabled"])
+
+        def apply(cfg, wanted):
+            state["sets"].append(wanted)
+            state["enabled"] = wanted
+            return wanted
+
+        monkeypatch.setattr(panel_module, "set_compression_enabled", apply)
+        monkeypatch.setattr(app_module, "CompressionToggleWorker", SyncToggleWorker)
+        return state
+
+    def test_the_action_reflects_the_flag_state(self, qapp, workers, monkeypatch):
+        state = self.fake_server(monkeypatch, enabled=True)
+        harness = MenuHarness()
+        harness._on_menu_show()
+        action = harness.agentmemory_compression_action
+        assert action.isHidden() is False
+        assert action.isEnabled() is True
+        assert action.isChecked() is True
+
+        state["enabled"] = False
+        harness._am_fetched_at = None
+        harness._on_menu_show()
+        assert action.isChecked() is False
+
+    def test_the_action_is_disabled_when_the_state_is_unknown(self, qapp, workers, monkeypatch):
+        def boom(cfg):
+            raise ValueError("no flag")
+
+        monkeypatch.setattr(panel_module, "fetch_queue_stats", lambda cfg: QueueStats())
+        monkeypatch.setattr(panel_module, "fetch_compression_enabled", boom)
+        harness = MenuHarness()
+        harness._on_menu_show()
+        action = harness.agentmemory_compression_action
+        assert action.isHidden() is False
+        assert action.isEnabled() is False
+
+    def test_the_action_is_disabled_when_agentmemory_is_unavailable(self, qapp, workers, monkeypatch):
+        def boom(cfg):
+            raise ConnectionError("agentmemory is not reachable")
+
+        monkeypatch.setattr(panel_module, "fetch_queue_stats", boom)
+        harness = MenuHarness()
+        harness._on_menu_show()
+        assert harness.agentmemory_compression_action.isEnabled() is False
+
+    def test_triggering_the_action_switches_compression_and_re_reads(self, qapp, workers, monkeypatch):
+        state = self.fake_server(monkeypatch, enabled=True)
+        harness = MenuHarness()
+        harness._on_menu_show()
+        assert len(workers) == 1
+
+        harness.agentmemory_compression_action.trigger()
+
+        assert state["sets"] == [False]
+        assert harness._am_compression is False
+        assert harness.agentmemory_compression_action.isChecked() is False
+        assert len(workers) == 2  # queue re-read after the switch
+
+    def test_the_action_is_blocked_while_the_request_is_in_flight(self, qapp, workers, monkeypatch):
+        state = self.fake_server(monkeypatch, enabled=True)
+        started = []
+
+        class BusyToggle(QObject):
+            done = pyqtSignal(bool, object, str)
+
+            def __init__(self, cfg, enabled):
+                super().__init__()
+                self.cfg = cfg
+                self.enabled = enabled
+                started.append(self)
+
+            def start(self):
+                pass
+
+            def isRunning(self):
+                return True
+
+        monkeypatch.setattr(app_module, "CompressionToggleWorker", BusyToggle)
+        harness = MenuHarness()
+        harness._on_menu_show()
+        harness.agentmemory_compression_action.trigger()
+
+        assert len(started) == 1
+        assert harness.agentmemory_compression_action.isEnabled() is False
+        harness.agentmemory_compression_action.trigger()
+        assert len(started) == 1
+
+        state["enabled"] = False
+        started[0].done.emit(True, False, "")
+        assert harness.agentmemory_compression_action.isEnabled() is True
+        assert harness.agentmemory_compression_action.isChecked() is False
+
+    def test_a_failure_restores_the_action_and_warns(self, qapp, workers, monkeypatch):
+        self.fake_server(monkeypatch, enabled=True)
+
+        def boom(cfg, enabled):
+            raise AgentmemoryError("agentmemory replied HTTP 500")
+
+        monkeypatch.setattr(panel_module, "set_compression_enabled", boom)
+        harness = MenuHarness()
+        harness._on_menu_show()
+        harness.agentmemory_compression_action.trigger()
+
+        assert harness._am_compression is True
+        assert harness.agentmemory_compression_action.isChecked() is True
+        assert harness.agentmemory_compression_action.isEnabled() is True
+        assert any("HTTP 500" in message for message in harness.messages)

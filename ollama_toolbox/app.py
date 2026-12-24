@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
 from .agentmemory import summary_lines
 from .config import CONFIG_FILE, load_config, save_config
 from .ollama_api import OllamaClient, ServiceManager
-from .panel import AgentmemoryWorker, TrayPanel
+from .panel import AgentmemoryWorker, CompressionToggleWorker, TrayPanel
 
 ICON_DIR = Path(__file__).resolve().parent / "icons"
 
@@ -68,6 +68,10 @@ class OllamaToolbox(QSystemTrayIcon):
         self._am_fetched_at = None
         self._am_worker = None
         self._am_workers = []
+        self._am_compression = None
+        self._am_toggle_busy = False
+        self._am_toggle_worker = None
+        self._am_toggle_workers = []
 
         self.icons = {
             STATE_STOPPED: QIcon(str(ICON_DIR / "ollama-toolbox-off.svg")),
@@ -119,6 +123,15 @@ class OllamaToolbox(QSystemTrayIcon):
             action.setVisible(False)
             self.menu.addAction(action)
             self.agentmemory_actions.append(action)
+        self.agentmemory_compression_action = QAction("LLM compression", self.menu)
+        self.agentmemory_compression_action.setCheckable(True)
+        self.agentmemory_compression_action.setToolTip(
+            "AGENTMEMORY_AUTO_COMPRESS: uncheck to pause LLM compression of new observations"
+        )
+        self.agentmemory_compression_action.setVisible(False)
+        self.agentmemory_compression_action.setEnabled(False)
+        self.agentmemory_compression_action.triggered.connect(self._on_compression_action)
+        self.menu.addAction(self.agentmemory_compression_action)
         self.agentmemory_separator = self.menu.addSeparator()
         self.agentmemory_separator.setVisible(False)
 
@@ -201,7 +214,7 @@ class OllamaToolbox(QSystemTrayIcon):
         self._am_workers.append(worker)
         self._am_workers = [w for w in self._am_workers if w.isRunning()]
 
-    def _on_agentmemory_done(self, stats, error):
+    def _on_agentmemory_done(self, stats, compression_enabled, error):
         self._am_worker = None
         self._am_fetched_at = time.monotonic()
         if stats is None:
@@ -209,9 +222,14 @@ class OllamaToolbox(QSystemTrayIcon):
             flat = " ".join(str(error or "").split())
             self._am_error = (flat[:140] + "...") if len(flat) > 140 else flat
             self._am_error = self._am_error or "agentmemory did not respond"
+            self._am_compression = None
         else:
             self._am_stats = stats
             self._am_error = ""
+            if not self._am_toggle_busy:
+                self._am_compression = (
+                    compression_enabled if isinstance(compression_enabled, bool) else None
+                )
         self._render_agentmemory_menu()
 
     def _render_agentmemory_menu(self):
@@ -234,6 +252,44 @@ class OllamaToolbox(QSystemTrayIcon):
             else:
                 action.setVisible(False)
 
+        known = bool(lines) and isinstance(self._am_compression, bool)
+        toggle = self.agentmemory_compression_action
+        toggle.setVisible(bool(lines))
+        toggle.setEnabled(known and not self._am_toggle_busy)
+        if not known:
+            toggle.setChecked(False)
+        elif not self._am_toggle_busy:
+            toggle.setChecked(self._am_compression)
+
+    def _on_compression_action(self, checked):
+        if self._am_compression is None or self._am_toggle_busy:
+            self._render_agentmemory_menu()
+            return
+        self._am_toggle_busy = True
+        self._render_agentmemory_menu()
+
+        worker = CompressionToggleWorker(dict(self.cfg), bool(checked))
+        worker.done.connect(self._on_compression_toggle_done)
+        self._am_toggle_worker = worker
+        worker.start()
+        self._am_toggle_workers.append(worker)
+        self._am_toggle_workers = [w for w in self._am_toggle_workers if w.isRunning()]
+
+    def _on_compression_toggle_done(self, ok, enabled, error):
+        self._am_toggle_worker = None
+        self._am_toggle_busy = False
+        if ok:
+            self._am_compression = enabled if isinstance(enabled, bool) else None
+            self._am_fetched_at = None
+        else:
+            flat = " ".join(str(error or "").split())
+            flat = (flat[:140] + "...") if len(flat) > 140 else flat
+            message = flat or "agentmemory did not confirm the change"
+            self.notify_error(f"Could not switch LLM compression: {message}")
+        self._render_agentmemory_menu()
+        if ok and bool(self.cfg.get("agentmemory_enabled", True)):
+            self._refresh_agentmemory()
+
     def reload_config(self):
         self.client = OllamaClient(self.cfg["host"])
         self.service = ServiceManager(self.cfg["service_name"], self.cfg["service_scope"])
@@ -242,6 +298,7 @@ class OllamaToolbox(QSystemTrayIcon):
         self._am_stats = None
         self._am_error = ""
         self._am_fetched_at = None
+        self._am_compression = None
         self.poll()
 
     def set_state(self, state, extra=""):

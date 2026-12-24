@@ -3,7 +3,7 @@ import urllib.error
 from datetime import timezone
 
 import pytest
-from conftest import FakeAgentmemory
+from conftest import FakeAgentmemory, FakeResponse
 from ollama_toolbox import agentmemory as am
 
 TOKEN = "tok-for-tests-only"
@@ -660,3 +660,151 @@ class TestFetchQueueStats:
         server = FakeAgentmemory()
         am.fetch_queue_stats(self.cfg(tmp_path, agentmemory_url=""), opener=server)
         assert server.calls[0]["url"].startswith(BASE)
+
+
+class TestCompressionFlag:
+    def cfg(self, tmp_path, **over):
+        secret = tmp_path / "secret"
+        secret.write_text(TOKEN)
+        cfg = {
+            "agentmemory_enabled": True,
+            "agentmemory_url": BASE,
+            "agentmemory_secret_file": str(secret),
+            "agentmemory_timeout_seconds": 2,
+        }
+        cfg.update(over)
+        return cfg
+
+    def test_reads_an_enabled_flag(self, tmp_path):
+        server = FakeAgentmemory(compression_enabled=True)
+        assert am.fetch_compression_enabled(self.cfg(tmp_path), opener=server) is True
+        call = server.calls[0]
+        assert call["method"] == "GET"
+        assert call["path"] == "/agentmemory/config/flags"
+        assert call["auth"] == f"Bearer {TOKEN}"
+
+    def test_reads_a_disabled_flag(self, tmp_path):
+        server = FakeAgentmemory(compression_enabled=False)
+        assert am.fetch_compression_enabled(self.cfg(tmp_path), opener=server) is False
+
+    def test_a_missing_flag_is_an_error(self, tmp_path):
+        server = FakeAgentmemory(flags=[{"key": "SOMETHING_ELSE", "enabled": True}])
+        with pytest.raises(am.AgentmemoryError, match="does not expose"):
+            am.fetch_compression_enabled(self.cfg(tmp_path), opener=server)
+
+    def test_an_invalid_flag_value_is_an_error(self, tmp_path):
+        server = FakeAgentmemory(flags=[{"key": "AGENTMEMORY_AUTO_COMPRESS", "enabled": "yes"}])
+        with pytest.raises(am.AgentmemoryError, match="invalid state"):
+            am.fetch_compression_enabled(self.cfg(tmp_path), opener=server)
+
+    def test_flags_that_are_not_a_list_are_an_error(self, tmp_path):
+        server = FakeAgentmemory(errors={"/agentmemory/config/flags": {"flags": {"key": "x"}}})
+        with pytest.raises(am.AgentmemoryError, match="configuration flags"):
+            am.fetch_compression_enabled(self.cfg(tmp_path), opener=server)
+
+    def test_an_unexpected_payload_is_an_error(self, tmp_path):
+        server = FakeAgentmemory(errors={"/agentmemory/config/flags": ["not", "a", "dict"]})
+        with pytest.raises(am.AgentmemoryError, match="unexpected payload"):
+            am.fetch_compression_enabled(self.cfg(tmp_path), opener=server)
+
+    def test_a_disabled_section_never_touches_the_network(self, tmp_path):
+        server = FakeAgentmemory()
+        with pytest.raises(am.AgentmemoryError, match="disabled"):
+            am.fetch_compression_enabled(self.cfg(tmp_path, agentmemory_enabled=False), opener=server)
+        assert server.calls == []
+
+    def test_a_missing_token_file_never_touches_the_network(self, tmp_path):
+        server = FakeAgentmemory()
+        with pytest.raises(am.AgentmemoryError, match="Cannot read"):
+            am.fetch_compression_enabled(
+                self.cfg(tmp_path, agentmemory_secret_file=str(tmp_path / "absent")), opener=server
+            )
+        assert server.calls == []
+
+    def test_http_error_and_network_error_are_clean_and_token_free(self, tmp_path):
+        for failure in (
+            urllib.error.HTTPError(BASE, 401, "Unauthorized", None, None),
+            urllib.error.URLError("connection refused"),
+        ):
+            server = FakeAgentmemory(errors={"/agentmemory/config/flags": failure})
+            with pytest.raises(am.AgentmemoryError) as exc:
+                am.fetch_compression_enabled(self.cfg(tmp_path), opener=server)
+            assert TOKEN not in str(exc.value)
+
+    def test_a_non_json_reply_is_an_error(self, tmp_path):
+        def opener(req, timeout=None):
+            resp = FakeResponse()
+            resp.read = lambda: b"<html>proxy error</html>"
+            return resp
+
+        with pytest.raises(am.AgentmemoryError, match="not JSON"):
+            am.fetch_compression_enabled(self.cfg(tmp_path), opener=opener)
+
+
+class TestSetCompressionEnabled:
+    def cfg(self, tmp_path, **over):
+        secret = tmp_path / "secret"
+        secret.write_text(TOKEN)
+        cfg = {
+            "agentmemory_enabled": True,
+            "agentmemory_url": BASE,
+            "agentmemory_secret_file": str(secret),
+            "agentmemory_timeout_seconds": 2,
+        }
+        cfg.update(over)
+        return cfg
+
+    def test_pausing_sends_a_post_with_the_state_and_returns_the_confirmation(self, tmp_path):
+        server = FakeAgentmemory(compression_enabled=True)
+        assert am.set_compression_enabled(self.cfg(tmp_path), False, opener=server) is False
+        call = server.calls[0]
+        assert call["method"] == "POST"
+        assert call["path"] == "/agentmemory/compression/enabled"
+        assert call["body"] == {"enabled": False}
+        assert call["auth"] == f"Bearer {TOKEN}"
+        # The fake persists the override, so the flag reads back as off.
+        assert am.fetch_compression_enabled(self.cfg(tmp_path), opener=server) is False
+
+    def test_resuming_sends_true(self, tmp_path):
+        server = FakeAgentmemory(compression_enabled=False)
+        assert am.set_compression_enabled(self.cfg(tmp_path), True, opener=server) is True
+        assert server.calls[0]["body"] == {"enabled": True}
+
+    def test_http_errors_are_reported_without_the_token(self, tmp_path):
+        for code in (400, 401, 405, 500):
+            failure = urllib.error.HTTPError(BASE, code, "x", None, None)
+            server = FakeAgentmemory(errors={"/agentmemory/compression/enabled": failure})
+            with pytest.raises(am.AgentmemoryError, match=f"HTTP {code}") as exc:
+                am.set_compression_enabled(self.cfg(tmp_path), False, opener=server)
+            assert TOKEN not in str(exc.value)
+
+    def test_network_failure_and_invalid_json_are_clean_errors(self, tmp_path):
+        server = FakeAgentmemory(errors={"/agentmemory/compression/enabled": urllib.error.URLError("down")})
+        with pytest.raises(am.AgentmemoryError, match="not reachable") as exc:
+            am.set_compression_enabled(self.cfg(tmp_path), False, opener=server)
+        assert TOKEN not in str(exc.value)
+
+        def opener(req, timeout=None):
+            resp = FakeResponse()
+            resp.read = lambda: b"not json"
+            return resp
+
+        with pytest.raises(am.AgentmemoryError, match="not JSON"):
+            am.set_compression_enabled(self.cfg(tmp_path), False, opener=opener)
+
+    def test_an_unconfirmed_state_is_an_error(self, tmp_path):
+        server = FakeAgentmemory(errors={"/agentmemory/compression/enabled": {"enabled": "false"}})
+        with pytest.raises(am.AgentmemoryError, match="did not confirm"):
+            am.set_compression_enabled(self.cfg(tmp_path), False, opener=server)
+
+    def test_a_non_boolean_argument_is_rejected_before_any_request(self, tmp_path):
+        server = FakeAgentmemory()
+        with pytest.raises(am.AgentmemoryError, match="true/false"):
+            am.set_compression_enabled(self.cfg(tmp_path), "off", opener=server)
+        assert server.calls == []
+
+    def test_a_disabled_section_never_touches_the_network(self, tmp_path):
+        server = FakeAgentmemory()
+        with pytest.raises(am.AgentmemoryError, match="disabled"):
+            am.set_compression_enabled(self.cfg(tmp_path, agentmemory_enabled=False), False, opener=server)
+        assert server.calls == []
