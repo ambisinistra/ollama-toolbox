@@ -96,7 +96,7 @@ class OllamaToolbox(QSystemTrayIcon):
         self.menu.addAction(self.status_action)
         self.menu.addSeparator()
 
-        open_panel_action = QAction("Open models panel")
+        open_panel_action = QAction("Open models panel", self.menu)
         open_panel_action.triggered.connect(self.show_panel)
         self.menu.addAction(open_panel_action)
         self.menu.addSeparator()
@@ -115,23 +115,24 @@ class OllamaToolbox(QSystemTrayIcon):
 
         self.menu.addSeparator()
 
-        chat_action = QAction("Open chat in terminal")
+        chat_action = QAction("Open chat in terminal", self.menu)
         chat_action.triggered.connect(self.open_chat)
         self.menu.addAction(chat_action)
 
-        change_model_action = QAction("Change model...")
+        change_model_action = QAction("Change model...", self.menu)
         change_model_action.triggered.connect(self.change_model)
         self.menu.addAction(change_model_action)
 
         self.menu.addSeparator()
 
-        about_action = QAction("About")
+        about_action = QAction("About", self.menu)
         about_action.triggered.connect(self.show_about)
         self.menu.addAction(about_action)
 
-        quit_action = QAction("Quit")
+        quit_action = QAction("Quit", self.menu)
         quit_action.triggered.connect(self.app.quit)
         self.menu.addAction(quit_action)
+        self.quit_action = quit_action
 
     def _on_activated(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
