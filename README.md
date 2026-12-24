@@ -41,8 +41,21 @@ Left-clicking opens a floating, always-on-top panel with:
   progress bar while it downloads, plus a **Cancel** button to stop it midway.
   When a download finishes you get a system notification, even if you closed the
   panel.
+- **Agentmemory compression** — if [agentmemory](https://github.com/agentmemory)
+  runs on this machine, the panel shows the state of its observation-compression
+  queue: **In queue** (pending, with how many are being compressed right now),
+  **Failed** (broken down by reason — timeout, parse_failed, compression_failed)
+  and **Completed**. The window is the current working session: everything since
+  the Ollama service started (or since the machine booted if that cannot be
+  read), so the numbers describe the run you are in rather than the whole
+  history. The counts come from agentmemory's REST API over the local loopback;
+  the bearer token is read from `~/.agentmemory/secret` at call time, is never
+  written to the config and never appears on screen. When the server is
+  unreachable the section says "Agentmemory unavailable" and the rest of the
+  panel keeps working.
 - **⚙ (top right)** — settings: API host, how the service is managed, terminal
-  command, refresh interval.
+  command, refresh interval, and the agentmemory section (on/off, its API address
+  and how often it is polled).
 
 ## Icon states
 
@@ -95,7 +108,11 @@ or by choosing "Use" on a model in the list):
   "service_name": "ollama.service",
   "poll_interval_seconds": 4,
   "terminal_command": "konsole -e",
-  "keep_alive_seconds": -1
+  "keep_alive_seconds": -1,
+  "agentmemory_enabled": true,
+  "agentmemory_url": "http://127.0.0.1:3111",
+  "agentmemory_refresh_seconds": 15,
+  "agentmemory_timeout_seconds": 2
 }
 ```
 
@@ -114,6 +131,17 @@ or by choosing "Use" on a model in the list):
   it. `-1` (the default) keeps it loaded until you turn it off by hand; a positive
   value unloads it automatically after that many idle seconds — handy for models
   you rarely use and don't want sitting in VRAM indefinitely.
+- `agentmemory_enabled`: shows or hides the compression-queue section. With it
+  off the app never contacts the agentmemory port.
+- `agentmemory_url`: where to ask. It defaults to agentmemory's own local REST
+  port and is only ever contacted over loopback.
+- `agentmemory_refresh_seconds` / `agentmemory_timeout_seconds`: how often the
+  queue is re-read while the panel is open, and how long a single read may take
+  before the section gives up and reports itself unavailable.
+- There is deliberately **no** setting for the API token: it is read from
+  `~/.agentmemory/secret` on each refresh, so it never lands in `config.json`,
+  in a screenshot or in the panel's text. An older `config.json` without any of
+  these keys keeps working — missing keys fall back to the defaults above.
 
 ## How it works
 
@@ -129,9 +157,20 @@ or by choosing "Use" on a model in the list):
 - **Delete**: `DELETE /api/delete`.
 - Status refreshes every `poll_interval_seconds` seconds via `GET /api/ps` and
   `GET /api/tags`.
+- **Agentmemory queue**: `systemctl show -p ActiveEnterTimestamp <service>` gives
+  the cutoff (falling back to `/proc/stat`'s `btime` boot time, then to counting
+  everything), then `GET /agentmemory/sessions` is walked and each session's
+  `GET /agentmemory/observations` is followed through every `nextCursor` page, so
+  the counts are complete rather than just the first page. Everything still
+  `pending` is counted whatever its age — a job queued before the cutoff is still
+  blocking — while `failed` and `complete` are filtered by their attempt/compression
+  time. `GET /agentmemory/compression` adds the "N running" figure, since it is the
+  only endpoint exposing `inFlight`. The read runs on its own slower timer and in a
+  worker thread, so a slow or dead agentmemory never freezes the panel.
 
 All the network logic lives in
-[`ollama_toolbox/ollama_api.py`](ollama_toolbox/ollama_api.py) and has no
+[`ollama_toolbox/ollama_api.py`](ollama_toolbox/ollama_api.py) and
+[`ollama_toolbox/agentmemory.py`](ollama_toolbox/agentmemory.py) and has no
 dependencies beyond the standard library — only the interface uses PyQt6.
 
 ## Project layout
@@ -141,6 +180,7 @@ ollama_toolbox/
 ├── app.py              # tray icon, menu, state, polling
 ├── panel.py            # control panel (left click)
 ├── ollama_api.py       # Ollama API HTTP client + systemd control
+├── agentmemory.py      # agentmemory REST client + compression-queue counting
 ├── settings_dialog.py  # settings dialog (⚙)
 ├── catalog.py          # curated model list for quick pulls
 ├── config.py           # loads/saves ~/.config/ollama-toolbox/config.json
@@ -159,8 +199,16 @@ it needs neither PyQt6 nor a running Ollama server. CI runs it on Python 3.9
 through 3.13 and deliberately **without** PyQt6 installed, to verify that
 `ollama_api.py` stays independent of the interface.
 
-The UI is not covered — there's no reasonable way to test a tray icon in CI.
-That's where we depend on you reporting what you see on your desktop.
+The panel's new queue section is covered too, but those tests skip unless PyQt6
+is present. To run them locally:
+
+```bash
+python3 -m pip install PyQt6
+QT_QPA_PLATFORM=offscreen python3 -m pytest
+```
+
+The rest of the UI is not covered — there's no reasonable way to test a tray icon
+in CI. That's where we depend on you reporting what you see on your desktop.
 
 ## Uninstall
 

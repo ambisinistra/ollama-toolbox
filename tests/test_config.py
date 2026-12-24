@@ -59,3 +59,41 @@ class TestDefaults:
 
     def test_default_scope_is_one_of_the_three_valid_ones(self):
         assert config.DEFAULTS["service_scope"] in ("user", "system", "none")
+
+    def test_agentmemory_defaults(self):
+        assert config.DEFAULTS["agentmemory_enabled"] is True
+        assert config.DEFAULTS["agentmemory_url"] == "http://127.0.0.1:3111"
+        assert config.DEFAULTS["agentmemory_timeout_seconds"] == 2
+        assert config.DEFAULTS["agentmemory_refresh_seconds"] == 15
+
+    def test_the_token_itself_is_not_a_setting(self):
+        # The token is read from disk at call time. Storing it in config.json
+        # would put a secret where it gets backed up, synced and screenshotted;
+        # only the path to its file may be configured.
+        secret_keys = [key for key in config.DEFAULTS if "token" in key]
+        assert secret_keys == []
+        assert config.DEFAULTS["agentmemory_secret_file"] == ""
+
+
+class TestOldConfigWithoutAgentmemoryKeys:
+    def test_a_config_written_before_the_queue_section_still_loads(self, tmp_config):
+        # The regression this guards: a user's config.json from 0.2.0 has none of
+        # the agentmemory keys, and the panel reads them on every refresh.
+        legacy = {key: value for key, value in config.DEFAULTS.items() if not key.startswith("agentmemory")}
+        tmp_config.parent.mkdir(parents=True)
+        tmp_config.write_text(json.dumps(legacy))
+
+        cfg = config.load_config()
+        for key in ("agentmemory_enabled", "agentmemory_url", "agentmemory_timeout_seconds"):
+            assert cfg[key] == config.DEFAULTS[key]
+
+    def test_saving_then_loading_keeps_the_new_defaults(self, tmp_config):
+        config.save_config(config.load_config())
+        assert config.load_config() == config.DEFAULTS
+
+    def test_a_partial_override_wins_and_the_rest_stay_default(self, tmp_config):
+        tmp_config.parent.mkdir(parents=True)
+        tmp_config.write_text(json.dumps({"agentmemory_enabled": False, "agentmemory_url": "http://other:9"}))
+        cfg = config.load_config()
+        assert (cfg["agentmemory_enabled"], cfg["agentmemory_url"]) == (False, "http://other:9")
+        assert cfg["agentmemory_refresh_seconds"] == config.DEFAULTS["agentmemory_refresh_seconds"]

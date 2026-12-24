@@ -1,4 +1,6 @@
 import json
+import urllib.error
+import urllib.parse
 
 
 class FakeResponse:
@@ -62,3 +64,65 @@ class UrlopenSpy:
 
     def last(self):
         return self.calls[-1]
+
+
+class FakeAgentmemory:
+    """Stand-in for the agentmemory REST API, used as the client's `opener`.
+
+    Serves the three endpoints the panel reads and paginates the way the real
+    server does: a page of `limit` rows plus a `nextCursor` while rows remain, so
+    a client that forgets to follow the cursor gets an incomplete count and a
+    test can see it.
+
+    sessions:     list of session dicts (only `id` matters)
+    observations: {session_id: [observation dicts]}
+    compression:  {session_id: [queue item dicts]}
+    errors:       {path substring: exception to raise, or payload dict to return}
+    """
+
+    MAX_COMPRESSION_LIMIT = 100  # the real endpoint answers 400 above this
+
+    def __init__(self, sessions=None, observations=None, compression=None, errors=None):
+        self.sessions = sessions or []
+        self.observations = observations or {}
+        self.compression = compression or {}
+        self.errors = errors or {}
+        self.calls = []
+
+    def __call__(self, req, timeout=None):
+        url = req if isinstance(req, str) else req.full_url
+        parsed = urllib.parse.urlsplit(url)
+        params = {k: v[0] for k, v in urllib.parse.parse_qs(parsed.query).items()}
+        auth = None if isinstance(req, str) else req.get_header("Authorization")
+        self.calls.append({"url": url, "path": parsed.path, "params": params, "auth": auth, "timeout": timeout})
+
+        for fragment, failure in self.errors.items():
+            if fragment in parsed.path:
+                if isinstance(failure, Exception):
+                    raise failure
+                return FakeResponse(failure)
+
+        if parsed.path == "/agentmemory/sessions":
+            return self._page(self.sessions, params, "sessions")
+        if parsed.path == "/agentmemory/observations":
+            if "sessionId" not in params:
+                return FakeResponse({"error": "sessionId is required"})
+            return self._page(self.observations.get(params["sessionId"], []), params, "observations")
+        if parsed.path == "/agentmemory/compression":
+            if int(params.get("limit", 10)) > self.MAX_COMPRESSION_LIMIT:
+                raise urllib.error.HTTPError(url, 400, "Bad Request", None, None)
+            return self._page(self.compression.get(params.get("sessionId"), []), params, "items")
+        raise AssertionError(f"unexpected request to {url}")
+
+    def _page(self, rows, params, key):
+        limit = max(1, int(params.get("limit", 10)))
+        start = int(params["cursor"]) if params.get("cursor") else 0
+        chunk = rows[start : start + limit]
+        nxt = start + limit if start + limit < len(rows) else None
+        return FakeResponse({key: chunk, "total": len(rows), "nextCursor": str(nxt) if nxt else None})
+
+    def paths(self):
+        return [call["path"] for call in self.calls]
+
+    def count_for(self, path):
+        return sum(1 for call in self.calls if call["path"] == path)

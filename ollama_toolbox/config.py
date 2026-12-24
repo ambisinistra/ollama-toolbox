@@ -25,6 +25,20 @@ DEFAULTS = {
     # connection that never closed, Ollama service restarted mid-request, etc.),
     # a real state check is forced instead of staying frozen forever.
     "busy_timeout_seconds": 120,
+    # --- Agentmemory compression queue shown in the panel -----------------
+    # The panel reports how many observations are waiting to be compressed,
+    # how many failed and how many completed since Ollama started.
+    "agentmemory_enabled": True,
+    "agentmemory_url": "http://127.0.0.1:3111",
+    # Read at every refresh; the file holds only the bearer token, which is
+    # never stored in the config nor shown anywhere.
+    "agentmemory_secret_file": "",
+    "agentmemory_timeout_seconds": 2,
+    # The queue moves slower than the model list, so it is polled on its own,
+    # gentler timer instead of every poll_interval_seconds.
+    "agentmemory_refresh_seconds": 15,
+    "agentmemory_page_size": 200,
+    "agentmemory_max_observations": 5000,
 }
 
 

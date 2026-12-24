@@ -1,4 +1,12 @@
-from PyQt6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLineEdit, QSpinBox
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QLineEdit,
+    QSpinBox,
+)
 
 
 def open_settings_dialog(parent, cfg):
@@ -51,6 +59,29 @@ def open_settings_dialog(parent, cfg):
     )
     form.addRow("Stall timeout (s):", timeout_spin)
 
+    agentmemory_check = QCheckBox("Show the compression queue")
+    agentmemory_check.setChecked(bool(cfg.get("agentmemory_enabled", True)))
+    agentmemory_check.setToolTip(
+        "Reports in the panel how many agentmemory observations are waiting to be\n"
+        "compressed, how many failed and how many completed since Ollama started."
+    )
+    form.addRow("Agentmemory:", agentmemory_check)
+
+    agentmemory_edit = QLineEdit(str(cfg.get("agentmemory_url") or ""))
+    agentmemory_edit.setPlaceholderText("http://127.0.0.1:3111")
+    agentmemory_edit.setToolTip("Address of the agentmemory REST API (its token is read from disk).")
+    form.addRow("Agentmemory API:", agentmemory_edit)
+
+    agentmemory_spin = QSpinBox()
+    agentmemory_spin.setRange(5, 600)
+    agentmemory_spin.setSuffix(" s")
+    agentmemory_spin.setValue(int(cfg.get("agentmemory_refresh_seconds", 15)))
+    agentmemory_spin.setToolTip(
+        "How often the panel asks agentmemory. The queue moves at the pace of the\n"
+        "local model, so checking it more often than every few seconds is wasted work."
+    )
+    form.addRow("Queue refresh (s):", agentmemory_spin)
+
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
     buttons.accepted.connect(dlg.accept)
     buttons.rejected.connect(dlg.reject)
@@ -64,5 +95,8 @@ def open_settings_dialog(parent, cfg):
         cfg["poll_interval_seconds"] = poll_spin.value()
         cfg["busy_timeout_seconds"] = timeout_spin.value()
         cfg["keep_alive_seconds"] = keep_alive_spin.value()
+        cfg["agentmemory_enabled"] = agentmemory_check.isChecked()
+        cfg["agentmemory_url"] = agentmemory_edit.text().strip() or "http://127.0.0.1:3111"
+        cfg["agentmemory_refresh_seconds"] = agentmemory_spin.value()
         return True
     return False

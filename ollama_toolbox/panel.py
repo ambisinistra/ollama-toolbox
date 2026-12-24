@@ -1,3 +1,5 @@
+import time
+
 from PyQt6.QtCore import QEvent, QPoint, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
@@ -13,6 +15,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from .agentmemory import fetch_queue_stats, summary_lines
 from .catalog import CATALOG
 from .config import save_config
 from .util import human_size, memory_summary
@@ -63,6 +66,26 @@ class SimpleWorker(QThread):
             self.done.emit(True, "")
         except Exception as exc:  # noqa: BLE001
             self.done.emit(False, str(exc))
+
+
+class AgentmemoryWorker(QThread):
+    """Reads the compression queue off the UI thread.
+
+    Emits (stats, error); exactly one of the two is meaningful. A failure here
+    only degrades this section, it never reaches the model list or the toggle.
+    """
+
+    done = pyqtSignal(object, str)
+
+    def __init__(self, cfg):
+        super().__init__()
+        self.cfg = cfg
+
+    def run(self):
+        try:
+            self.done.emit(fetch_queue_stats(self.cfg), "")
+        except Exception as exc:  # noqa: BLE001 - shown as "unavailable" in the panel
+            self.done.emit(None, str(exc))
 
 
 class ModelRow(QWidget):
@@ -156,6 +179,10 @@ class TrayPanel(QWidget):
         self.pull_worker = None
         self._bg_workers = []
         self._modal_open = False
+        self._am_worker = None
+        self._am_stats = None
+        self._am_error = ""
+        self._am_fetched_at = None
 
         self.setFixedWidth(self.WIDTH)
         self.setObjectName("TrayPanel")
@@ -246,6 +273,18 @@ class TrayPanel(QWidget):
         self.progress_lbl.setVisible(False)
         root.addWidget(self.progress_lbl)
 
+        self.agentmemory_header = self._separator("Agentmemory compression")
+        # Hidden until there is something to put under it, so the panel never
+        # shows a title with an empty body while the first read is in flight.
+        self.agentmemory_header.setVisible(False)
+        root.addWidget(self.agentmemory_header)
+
+        self.agentmemory_lbl = QLabel("")
+        self.agentmemory_lbl.setStyleSheet("color: palette(mid); font-size: 90%;")
+        self.agentmemory_lbl.setWordWrap(True)
+        self.agentmemory_lbl.setVisible(False)
+        root.addWidget(self.agentmemory_lbl)
+
         footer = QHBoxLayout()
         footer.addStretch(1)
         close_btn = QPushButton("Close")
@@ -257,6 +296,12 @@ class TrayPanel(QWidget):
         self.refresh_timer.timeout.connect(self.refresh)
         self.refresh_timer.setInterval(3000)
 
+        # Its own, slower timer: the compression queue moves at the pace of the
+        # local LLM, not at the pace of the model list, and asking agentmemory
+        # every 3 seconds would be pure overhead.
+        self.agentmemory_timer = QTimer()
+        self.agentmemory_timer.timeout.connect(self.refresh_agentmemory)
+
     def _separator(self, text):
         lbl = QLabel(text)
         lbl.setStyleSheet("color: palette(mid); font-weight: 600; margin-top: 4px;")
@@ -267,10 +312,22 @@ class TrayPanel(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self.refresh_timer.start()
+        self._configure_agentmemory_timer()
+        self.refresh_agentmemory()
 
     def hideEvent(self, event):
         super().hideEvent(event)
         self.refresh_timer.stop()
+        self.agentmemory_timer.stop()
+
+    def _configure_agentmemory_timer(self):
+        cfg = self.tray.cfg
+        try:
+            seconds = int(cfg.get("agentmemory_refresh_seconds", 15))
+        except (TypeError, ValueError):
+            seconds = 15
+        self.agentmemory_timer.setInterval(max(2, seconds) * 1000)
+        self.agentmemory_timer.start()
 
     def event(self, e):
         if e.type() == QEvent.Type.WindowDeactivate and not self._modal_open:
@@ -334,6 +391,92 @@ class TrayPanel(QWidget):
         self._update_memory_label(running)
         self._rebuild_model_list(installed, running)
         self._rebuild_catalog(installed)
+
+    # -- agentmemory queue ---------------------------------------------------
+
+    def refresh_agentmemory(self, force=False):
+        """Kicks off a background read of the compression queue.
+
+        Never blocks: the panel is repainted from the last result while the new
+        one is in flight, and a failure leaves only this section degraded.
+        """
+        cfg = self.tray.cfg
+        if not cfg.get("agentmemory_enabled", True):
+            self._am_stats = None
+            self._am_error = ""
+            self.agentmemory_lbl.setVisible(False)
+            self.agentmemory_header.setVisible(False)
+            return
+        self.agentmemory_header.setVisible(True)
+
+        if self._am_worker is not None and self._am_worker.isRunning():
+            return  # a previous read is still going; do not pile up requests
+
+        if not force and self._is_cached():
+            self._render_agentmemory()
+            return
+
+        worker = AgentmemoryWorker(dict(cfg))
+        worker.done.connect(self._on_agentmemory_done)
+        self._am_worker = worker
+        worker.start()
+        self._bg_workers.append(worker)
+        self._bg_workers = [w for w in self._bg_workers if w.isRunning()]
+
+        if self._am_stats is None and not self._am_error:
+            self.agentmemory_lbl.setText("Checking the agentmemory queue...")
+            self.agentmemory_lbl.setVisible(True)
+
+    def _is_cached(self):
+        if self._am_fetched_at is None:
+            return False
+        try:
+            ttl = float(self.tray.cfg.get("agentmemory_refresh_seconds", 15))
+        except (TypeError, ValueError):
+            ttl = 15.0
+        return (time.monotonic() - self._am_fetched_at) < max(2.0, ttl)
+
+    def _on_agentmemory_done(self, stats, error):
+        self._am_worker = None
+        self._am_fetched_at = time.monotonic()
+        if stats is None:
+            self._am_stats = None
+            self._am_error = self._one_line(error) or "agentmemory did not respond"
+        else:
+            self._am_stats = stats
+            self._am_error = ""
+        self._render_agentmemory()
+
+    @staticmethod
+    def _one_line(text, limit=140):
+        """Collapses a failure into a single readable line for the panel."""
+        flat = " ".join(str(text or "").split())
+        return flat[:limit] + "..." if len(flat) > limit else flat
+
+    def _render_agentmemory(self):
+        if self._am_error:
+            self.agentmemory_lbl.setText("Agentmemory unavailable\n" + self._am_error)
+            self.agentmemory_lbl.setStyleSheet(
+                "color: palette(mid); font-size: 90%; background: rgba(224,160,48,0.12); border-radius: 4px; padding: 3px 5px;"
+            )
+            self.agentmemory_lbl.setVisible(True)
+            return
+        stats = self._am_stats
+        if stats is None:
+            self.agentmemory_lbl.setVisible(False)
+            self.agentmemory_header.setVisible(False)
+            return
+
+        self.agentmemory_lbl.setText("\n".join(summary_lines(stats)))
+        # Same palette as the model dots: amber waiting, red failed, green quiet.
+        if stats.failed:
+            color = "#e05050"
+        elif stats.pending:
+            color = "#e0a030"
+        else:
+            color = "#3fb950"
+        self.agentmemory_lbl.setStyleSheet(f"color: {color}; font-size: 90%;")
+        self.agentmemory_lbl.setVisible(True)
 
     def _update_memory_label(self, running):
         total, vram, count = memory_summary(running)
@@ -517,4 +660,11 @@ class TrayPanel(QWidget):
         if changed:
             save_config(self.tray.cfg)
             self.tray.reload_config()
+            # The URL, the token or the interval may have just changed: the
+            # cached view is stale, drop it and read again right away.
+            self._am_stats = None
+            self._am_error = ""
+            self._am_fetched_at = None
             self.refresh()
+            self._configure_agentmemory_timer()
+            self.refresh_agentmemory(force=True)
